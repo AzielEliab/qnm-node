@@ -19,7 +19,7 @@ from qnsd.spine.codec import AUTHOR
 from qnsd.spine.frame import accept_frame_bytes, verify_frame
 from qnsd.spine.strict import parse_ingested
 
-FLAGS = {"enforce_verify_before_forward": True}
+FLAGS = {"enforce_verify_before_forward": True, "enforce_seen_after_send": True}
 SEEN_MAX = 1024
 
 
@@ -97,6 +97,8 @@ class Bridge:
             }
         if digest and len(self.seen) >= self.seen_max:
             return _bridge_refusal("BRIDGE-SEEN-FULL", "replay set is full")
+        if digest and not FLAGS["enforce_seen_after_send"]:
+            self.seen.add(digest)
         forwarded = self._forward(checked, self.carriers[dst], raw)
         if not forwarded.get("forwarded"):
             return forwarded
@@ -107,7 +109,7 @@ class Bridge:
         stored["forwarded"] = True
         stored["deduped"] = False
         stored["readiness"] = self.carriers[dst].readiness()
-        if stored.get("ok") and digest:
+        if stored.get("ok") and digest and FLAGS["enforce_seen_after_send"]:
             self.seen.add(digest)
         return stored
 

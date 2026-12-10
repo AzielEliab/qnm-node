@@ -38,6 +38,11 @@ FLAGS = {
     "enforce_local_handle": True,
     "enforce_peer_handle": True,
     "enforce_peer_card": True,
+    "enforce_listen_pin": True,
+    "enforce_seq_floor": True,
+    "enforce_store_before_send": True,
+    "enforce_chain_tmp_mode": True,
+    "enforce_chain_path_mode": True,
     "enforce_persist_chain": True,
     "enforce_explicit_tip": True,
     "enforce_cli_bind": True,
@@ -225,9 +230,11 @@ def _store_chain(path: Path, chain: dict[str, Any]) -> None:
     blob = json.dumps(chain, sort_keys=True, separators=(",", ":"))
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(blob, encoding="utf-8")
-    os.chmod(tmp, 0o600)
+    if FLAGS["enforce_chain_tmp_mode"]:
+        os.chmod(tmp, 0o600)
     os.replace(tmp, path)
-    os.chmod(path, 0o600)
+    if FLAGS["enforce_chain_path_mode"]:
+        os.chmod(path, 0o600)
 
 
 def next_packet_seq(chain: dict[str, Any], handle: str, explicit: int | None = None) -> int:

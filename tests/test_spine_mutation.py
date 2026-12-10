@@ -819,6 +819,186 @@ def _assert_explicit_tip() -> None:
     assert "EXPECTED-TIP-REQUIRED" in buf.getvalue()
 
 
+def _assert_c04() -> None:
+    carrier = open_carrier("d2d_lan", scope="two-host", host="127.0.0.1")
+
+    class Sock:
+        def getsockname(self):
+            return ("127.0.0.1", 1)
+
+        def getpeername(self):
+            return ("127.0.0.1", 2)
+
+    carrier._sock = Sock()  # type: ignore[assignment]
+    assert carrier.readiness() != "READY"
+
+
+def _assert_c06() -> None:
+    calls, restore = _socket_counter()
+    try:
+        carrier = open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1")
+        carrier.host = "8.8.8.8"
+        try:
+            carrier.connect("127.0.0.1", 9)
+        except CarrierError as exc:
+            assert exc.code == "L0-TARGET-REFUSED"
+        else:
+            raise AssertionError("public source bind was accepted")
+        assert calls["socket"] == 0 and calls["bind"] == [] and calls["connect"] == []
+    finally:
+        restore()
+
+
+def _assert_l08() -> None:
+    refused = resolve_l0_target("134744072")
+    assert refused["ok"] is False
+    assert refused["host"] == ""
+    assert resolve_l0_target("0x8080808")["host"] == ""
+
+
+def _chain_modes() -> list[tuple[str, int]]:
+    import os
+    import tempfile
+    from pathlib import Path
+
+    import qnsd.spine.session as session_mod
+    from qnsd.spine.session import Endpoint
+
+    seen: list[tuple[str, int]] = []
+    real = session_mod.os.chmod
+
+    def _spy(path, mode) -> None:
+        seen.append((str(path), mode))
+        real(path, mode)
+
+    session_mod.os.chmod = _spy  # type: ignore[assignment]
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            node = Endpoint(Path(tmp), open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1"))
+            sender = key_from_seed(b"\x81" * 32)
+            frame = emit_packet(
+                sender[0],
+                src_handle=sender[3],
+                dst_handle=node.handle,
+                public_key=sender[2],
+                seq=1,
+                prev_hash=GENESIS,
+                payload=b"mode",
+            )
+            assert node.ingest(canonical_bytes(frame), accept_options(expected_tip=GENESIS, payload=b"mode"), peer_handle=sender[3])["ok"]
+            assert oct(os.stat(node.chain_path).st_mode & 0o777) == oct(0o600)
+    finally:
+        session_mod.os.chmod = real
+    return seen
+
+
+def _assert_n03() -> None:
+    seen = _chain_modes()
+    assert any(path.endswith("chain.json.tmp") and mode == 0o600 for path, mode in seen)
+
+
+def _assert_n04() -> None:
+    seen = _chain_modes()
+    assert any(path.endswith("chain.json") and not path.endswith(".tmp") and mode == 0o600 for path, mode in seen)
+
+
+def _assert_n07() -> None:
+    import io
+    import json
+    import tempfile
+    from contextlib import redirect_stdout
+    from pathlib import Path
+
+    from qnsd.spine.__main__ import main
+
+    calls, restore = _socket_counter()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            card = root / "card.json"
+            card.write_text(json.dumps({"handle": "#CPV0CWYPXP4"}), encoding="utf-8")
+            base = [
+                "--data-dir",
+                str(root / "send"),
+                "send",
+                "--bind",
+                "127.0.0.1",
+                "--address",
+                "127.0.0.1:9",
+                "--card",
+                str(card),
+                "--text",
+                "one",
+            ]
+            with redirect_stdout(io.StringIO()):
+                assert main([*base, "--expected-tip", GENESIS]) == 0
+            calls["socket"] = 0
+            calls["bind"].clear()
+            calls["connect"].clear()
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = main([*base, "--seq", "1", "--expected-tip", GENESIS])
+            assert rc == 1
+            assert calls["socket"] == 0 and calls["connect"] == []
+            assert buf.getvalue()
+    finally:
+        restore()
+
+
+def _assert_n08() -> None:
+    import io
+    import json
+    import tempfile
+    from contextlib import redirect_stdout
+    from pathlib import Path
+
+    from qnsd.spine.__main__ import main
+
+    calls, restore = _socket_counter()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            card = Path(tmp) / "card.json"
+            card.write_text(json.dumps({"handle": "#CPV0CWYPXP4"}), encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = main(
+                    [
+                        "--data-dir",
+                        str(Path(tmp) / "send"),
+                        "send",
+                        "--bind",
+                        "127.0.0.1",
+                        "--address",
+                        "127.0.0.1:9",
+                        "--card",
+                        str(card),
+                        "--text",
+                        "no",
+                        "--seq",
+                        "0",
+                        "--expected-tip",
+                        GENESIS,
+                    ]
+                )
+            assert rc == 2
+            assert "SEQ-REFUSED" in buf.getvalue()
+            assert calls["socket"] == 0
+    finally:
+        restore()
+
+
+def _assert_b06() -> None:
+    from qnsd.spine.bridge import Bridge
+
+    sender, receiver, frame = _packet()
+    lan = open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1")
+    bridge = Bridge({"d2d_lan": lan}, empty_chain())
+    result = bridge.relay(canonical_bytes(frame), src="d2d_lan", dst="d2d_lan", options=accept_options(expected_tip=GENESIS, payload=b"mutant"))
+    assert result["ok"] is False
+    assert result.get("forwarded") is False
+    assert bridge.seen == set()
+
+
 def _assert_held() -> None:
     row = open_carrier("satellite_relay").honesty()
     assert row["enabled"] is False and row["live"] is False and row["transmit"] is False
@@ -857,7 +1037,7 @@ CASES = {
     "unverified-forward": (_assert_unverified_forward, BRIDGE_FLAGS, "enforce_verify_before_forward"),
     "S01": (_assert_s01, SESSION_FLAGS, "enforce_local_handle"),
     "S02": (_assert_s02, SESSION_FLAGS, "enforce_peer_handle"),
-    "S05": (_assert_s05, SESSION_FLAGS, "enforce_peer_card"),
+    "S05": (_assert_s05, SESSION_FLAGS, "enforce_listen_pin"),
     "C05": (_assert_c05, CARRIER_FLAGS, "enforce_bind_target"),
     "C05b": (_assert_c05b, CARRIER_FLAGS, "enforce_connect_target"),
     "C01": (_assert_c01, CARRIER_FLAGS, "enforce_local_loopback"),
@@ -876,6 +1056,15 @@ CASES = {
     "R01": (_assert_r01, REFUSAL_FLAGS, "enforce_stored_in_hash"),
     "R02": (_assert_r02, REFUSAL_FLAGS, "enforce_refusal_sig"),
     "record-hash": (_assert_record_hash, REFUSAL_FLAGS, "enforce_record_hash"),
+    "C04": (_assert_c04, CARRIER_FLAGS, "enforce_rehearsal_scope"),
+    "C06": (_assert_c06, CARRIER_FLAGS, "enforce_bind_l0"),
+    "L08": (_assert_l08, L0_FLAGS, "enforce_alias"),
+    "N03": (_assert_n03, SESSION_FLAGS, "enforce_chain_tmp_mode"),
+    "N04": (_assert_n04, SESSION_FLAGS, "enforce_chain_path_mode"),
+    "N07": (_assert_n07, SESSION_FLAGS, "enforce_store_before_send"),
+    "N08": (_assert_n08, SESSION_FLAGS, "enforce_seq_floor"),
+    "B02": (_assert_unverified_forward, BRIDGE_FLAGS, "enforce_verify_before_forward"),
+    "B06": (_assert_b06, BRIDGE_FLAGS, "enforce_seen_after_send"),
     "replay": (_assert_replay, SESSION_FLAGS, "enforce_persist_chain"),
     "explicit-tip": (_assert_explicit_tip, SESSION_FLAGS, "enforce_explicit_tip"),
 }

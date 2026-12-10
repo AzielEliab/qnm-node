@@ -20,6 +20,7 @@ FLAGS = {
     "enforce_sidenet_allowlist": True,
     "enforce_trailing_dot": True,
     "enforce_nul": True,
+    "enforce_alias": True,
 }
 
 # Literal ranges this node will connect to. ``ipaddress`` treats 6to4,
@@ -205,7 +206,7 @@ def resolve_l0_target(host: str, *, sidenet_available: bool = True) -> dict[str,
         closed = _closed("cap-7 name is not an os dns lookup", "CAP7-NO-OS-DNS")
         closed["public_index"] = public_index_name(name)
         return closed
-    alias = canonical_ip(name)
+    alias = canonical_ip(name) if FLAGS["enforce_alias"] else None
     if alias is not None:
         name = alias
         if name in ("0.0.0.0",):

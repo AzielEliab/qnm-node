@@ -196,9 +196,10 @@ That is a known limit. `0600` keeps other accounts from reading the
 file. It does not stop the account that owns the directory.
 
 Pass the tip from the last receipt as `--expected-tip`. The zero tip
-is only for a chain that has not accepted a frame. `send` uses the
-next `seq` from this data directory's chain. `--seq` overrides that.
-A second packet is not seq 1. The
+is only for a chain that has not accepted a frame. `send` stores the frame on this data directory's chain before it
+opens a socket. A frame that does not link is not transmitted. `send`
+uses the next `seq` from that chain. `--seq` overrides that. A second
+packet is not seq 1. `--seq` below 1 is refused. The
 bridge forward-dedup set is separate. It lives in that process, stops
 at 1024 hashes, and does not drop older ones. A restart forgets which
 hashes were forwarded. The refusal log stops at 1024 records and

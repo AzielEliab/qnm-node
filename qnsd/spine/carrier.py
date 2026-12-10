@@ -28,6 +28,8 @@ FLAGS = {
     "enforce_connect_target": True,
     "enforce_local_loopback": True,
     "enforce_peer_loopback": True,
+    "enforce_rehearsal_scope": True,
+    "enforce_accept_peer": True,
     "enforce_numeric_host": True,
     "enforce_socket_ready": True,
     "enforce_open_host": True,
@@ -298,7 +300,7 @@ class Carrier:
     def readiness(self) -> str:
         if not (self.id == "d2d_lan" and self.implemented):
             return NOT_READY
-        if self.scope != REHEARSAL_SCOPE:
+        if FLAGS["enforce_rehearsal_scope"] and self.scope != REHEARSAL_SCOPE:
             return UNPROVEN
         sock = self._sock or self._server
         if sock is None:
@@ -450,7 +452,7 @@ class Carrier:
         except socket.timeout as exc:
             raise CarrierError("CARRIER-TIMEOUT", "accept timed out") from exc
         peer = str(addr[0])
-        looked = resolve_l0_target(peer, sidenet_available=True)
+        looked = resolve_l0_target(peer, sidenet_available=True) if FLAGS["enforce_accept_peer"] else {"ok": True}
         if not looked["ok"]:
             conn.close()
             raise CarrierError(str(looked["code"] or "L0-TARGET-REFUSED"), str(looked["reason"]))

@@ -742,6 +742,80 @@ def test_second_cli_send_uses_the_next_stored_seq(tmp_path: Path) -> None:
     assert frames[1]["prev_hash"] == tip["hash"]
 
 
+def test_listen_refuses_a_sender_that_is_not_the_peer_card(tmp_path: Path) -> None:
+    import io
+    import json
+    import socket
+    import threading
+    from contextlib import redirect_stdout
+
+    from qnsd.spine.__main__ import main
+    from qnsd.spine.session import Endpoint
+
+    root = tmp_path
+    receiver = Endpoint(root / "recv", open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1"))
+    stranger = Endpoint(root / "stranger", open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1"))
+    sender = key_from_seed(b"\x91" * 32)
+    card = root / "stranger.json"
+    card.write_text(json.dumps(stranger.public_card()), encoding="utf-8")
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    held: dict[str, object] = {}
+
+    def _listen() -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            held["rc"] = main(
+                [
+                    "--data-dir",
+                    str(root / "recv"),
+                    "listen",
+                    "--bind",
+                    "127.0.0.1",
+                    "--port",
+                    str(port),
+                    "--peer-card",
+                    str(card),
+                    "--expected-tip",
+                    GENESIS,
+                    "--accept-timeout",
+                    "3",
+                ]
+            )
+        held["out"] = buf.getvalue()
+
+    thread = threading.Thread(target=_listen)
+    thread.start()
+    client = None
+    try:
+        for _ in range(100):
+            try:
+                client = socket.create_connection(("127.0.0.1", port), 0.2)
+                break
+            except OSError:
+                __import__("time").sleep(0.02)
+        assert client is not None
+        frame = emit_packet(
+            sender[0],
+            src_handle=sender[3],
+            dst_handle=receiver.handle,
+            public_key=sender[2],
+            seq=1,
+            prev_hash=GENESIS,
+            payload=b"stranger",
+        )
+        blob = canonical_bytes(frame)
+        client.sendall(len(blob).to_bytes(4, "big") + blob)
+    finally:
+        if client is not None:
+            client.close()
+        thread.join(4)
+    assert held.get("rc") == 1
+    assert "peer is not the pinned sender" in str(held.get("out"))
+
+
 def test_cli_send_bind_is_refused_before_a_socket(tmp_path: Path, monkeypatch) -> None:
     import socket
 

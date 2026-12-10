@@ -103,7 +103,6 @@ def main(argv: list[str] | None = None) -> int:
         if SESSION_FLAGS["enforce_peer_card"] and not peer:
             print(json.dumps({"ok": False, "code": "PEER-CARD-REQUIRED", "reason": "peer card has no handle", "live": False, "decryption_complete": False}))
             return 2
-        node.peer_handle = peer
         try:
             node.carrier.bind(args.bind, args.port)
         except Exception as exc:
@@ -120,7 +119,8 @@ def main(argv: list[str] | None = None) -> int:
             node.carrier.close()
             return 1
         raw = node.recv_raw()
-        result = node.ingest(raw, accept_options(expected_tip=tip), peer_handle=peer or None)
+        pinned = peer if SESSION_FLAGS["enforce_listen_pin"] else ""
+        result = node.ingest(raw, accept_options(expected_tip=tip), peer_handle=pinned or None)
         receipt = node.seal_step("listen", result)
         print(json.dumps(receipt, sort_keys=True))
         node.carrier.close()
@@ -128,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     host, port_text = args.address.rsplit(":", 1)
     card = json.loads(Path(args.card).read_text(encoding="utf-8"))
     seq = next_packet_seq(node.chain, node.handle, args.seq)
-    if seq < 1:
+    if SESSION_FLAGS["enforce_seq_floor"] and seq < 1:
         print(json.dumps({"ok": False, "code": "SEQ-REFUSED", "reason": "seq must start at 1", "live": False, "decryption_complete": False}))
         return 2
     packet = emit_packet(
@@ -140,6 +140,22 @@ def main(argv: list[str] | None = None) -> int:
         prev_hash=tip,
         payload=args.text.encode("utf-8"),
     )
+    stored = node.ingest(
+        canonical_bytes(packet),
+        accept_options(expected_tip=tip, payload=args.text.encode("utf-8")),
+        inbound=False,
+    )
+    if not stored.get("ok"):
+        if not SESSION_FLAGS["enforce_store_before_send"]:
+            try:
+                node.carrier.connect(host, int(port_text))
+                node.send_frame(packet)
+            except Exception:
+                pass
+        receipt = node.seal_step("send", stored)
+        print(json.dumps(receipt, sort_keys=True))
+        node.carrier.close()
+        return 1
     try:
         node.carrier.connect(host, int(port_text))
     except Exception as exc:
@@ -147,16 +163,6 @@ def main(argv: list[str] | None = None) -> int:
         node.carrier.close()
         return 2
     node.send_frame(packet)
-    stored = node.ingest(
-        canonical_bytes(packet),
-        accept_options(expected_tip=tip, payload=args.text.encode("utf-8")),
-        inbound=False,
-    )
-    if not stored.get("ok"):
-        receipt = node.seal_step("send", stored)
-        print(json.dumps(receipt, sort_keys=True))
-        node.carrier.close()
-        return 1
     result = {
         "ok": True,
         "reason": "",
