@@ -20,7 +20,9 @@ def test_reheal_from_own_last_good_not_neighbor(tmp_path: Path) -> None:
     other_tip = other.chain.tip
     chain = tmp_path / "a" / "data" / "chain" / "node.jsonl"
     chain.write_text(chain.read_text(encoding="utf-8").replace('"boot"', '"BOOT"'), encoding="utf-8")
-    poisoned.chain._load()
+    with pytest.raises(QNMRefuse) as exc:
+        poisoned.chain._load()
+    assert exc.value.code == "QNM-CHAIN-TIP"
     poisoned.isolate("poison")
     assert poisoned.state == "ISOLATED"
     assert poisoned.tethers.list() == []

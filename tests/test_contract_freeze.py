@@ -185,8 +185,9 @@ def test_chain_link_hash_golden(tmp_path: Path) -> None:
         json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n",
         encoding="utf-8",
     )
-    broken = Chain(tmp_path)
-    assert broken.verify()["ok"] is False
+    with pytest.raises(QNMRefuse) as broken:
+        Chain(tmp_path)
+    assert broken.value.code == "QNM-CHAIN-TIP"
 
 
 def test_sequence_rules_frozen() -> None:

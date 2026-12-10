@@ -208,8 +208,11 @@ alive, adapt, or prevent death. Receipts still hash. Verify is
 hash-only (no voice). There is no rewrite key. A published tip cannot
 be rewritten or mutated (`QNM-NO-REWRITE`). Copies are not all on one
 tunnel (`QNM-NO-ONE-TUNNEL`). Lie-to-live heal paths refuse
-(`QNM-NO-LIE-TO-LIVE`). See [NO-LIE-1.0](NO-LIE-1.0.md) and
-[NO-REWRITE-1.0](NO-REWRITE-1.0.md).
+(`QNM-NO-LIE-TO-LIVE`). Chain load refuses a stored hash that does not
+match the recomputed record (`QNM-CHAIN-TIP`), and it walks `prev` and `seq`.
+A replaced chain file that still recomputes is loaded. Truncation (tail deletion)
+is a disclosed limit: `Chain` does not keep a tip or a count outside that file.
+See [NO-LIE-1.0](NO-LIE-1.0.md) and [NO-REWRITE-1.0](NO-REWRITE-1.0.md).
 
 ## Cite
 

@@ -24,6 +24,15 @@ A tip announced after own verify is **published**. `rewrite` /
 `mutate` of that tip refuse (`QNM-NO-REWRITE`). Chain and receipts stay
 append-only. There is no silent edit that keeps the old hash.
 
+Chain load recomputes each record and refuses when the stored hash
+does not match, including the tip hash of the last record
+(`QNM-CHAIN-TIP`). Each `prev` must equal the previous record's hash,
+the first `prev` must be 64 zeros, and `seq` must be an int equal to
+its position. A replaced `data/chain/node.jsonl` whose records
+recompute and whose tip matches the last record is loaded.
+Truncation (tail deletion) is a disclosed limit: `Chain` does not keep a tip or a count outside that file,
+so a shorter file that still recomputes is not detected here.
+
 ### Copies not all on one tunnel
 
 Replicas must not concentrate on a single tunnel. A tunnel pull must
