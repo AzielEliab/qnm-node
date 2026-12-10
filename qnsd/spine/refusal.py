@@ -26,6 +26,7 @@ MAX_REFUSALS = 1024
 FLAGS = {
     "enforce_stored_in_hash": True,
     "enforce_refusal_sig": True,
+    "enforce_record_hash": True,
 }
 
 
@@ -108,7 +109,8 @@ class RefusalLog:
             row = json.loads(line)
             body = {key: value for key, value in row.items() if key not in ("sig", "record_hash")}
             digest = sha256_hex(canonical_bytes(body))
-            if row.get("prev_hash") != prev or row.get("record_hash") != digest:
+            hash_ok = (not FLAGS["enforce_record_hash"]) or row.get("record_hash") == digest
+            if row.get("prev_hash") != prev or not hash_ok:
                 return {"ok": False, "reason": "refusal link broken", "count": count, "live": False, "decryption_complete": False}
             if FLAGS["enforce_refusal_sig"] and not verify_signature(str(row.get("public_key") or ""), body, str(row.get("sig") or "")):
                 return {"ok": False, "reason": "refusal signature does not verify", "count": count, "live": False, "decryption_complete": False}

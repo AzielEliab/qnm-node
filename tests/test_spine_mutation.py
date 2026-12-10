@@ -370,17 +370,20 @@ def _assert_s05() -> None:
     assert "peer is not the pinned sender" in held.get("out", "")
 
 
-def _assert_c05() -> None:
-    import socket
+def _socket_counter():
+    import qnsd.spine.carrier as carrier_mod
 
-    binds: list[object] = []
+    calls = {"socket": 0, "bind": [], "connect": []}
 
     class Fake:
+        def __init__(self, *_args, **_kwargs) -> None:
+            calls["socket"] += 1
+
         def bind(self, address) -> None:
-            binds.append(address)
+            calls["bind"].append(address)
 
         def connect(self, address) -> None:
-            binds.append(address)
+            calls["connect"].append(address)
 
         def close(self) -> None:
             pass
@@ -391,27 +394,253 @@ def _assert_c05() -> None:
         def settimeout(self, *_args) -> None:
             pass
 
-    import qnsd.spine.carrier as carrier_mod
+        def listen(self, *_args) -> None:
+            pass
 
-    real_socket = carrier_mod.socket.socket
+        def getsockname(self):
+            return ("127.0.0.1", 1)
+
+        def getpeername(self):
+            return ("127.0.0.1", 2)
+
+        def sendall(self, _data) -> None:
+            pass
+
+    real = carrier_mod.socket.socket
     carrier_mod.socket.socket = lambda *_a, **_k: Fake()  # type: ignore[assignment]
+
+    def restore() -> None:
+        carrier_mod.socket.socket = real
+
+    return calls, restore
+
+
+def _assert_public_quiet(method: str) -> None:
+    calls, restore = _socket_counter()
     try:
         carrier = open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1")
-        for host in ("foo.az", "dns.google", "8.8.8.8"):
-            binds.clear()
-            carrier.host = host
+        for host in ("8.8.8.8", "dns.google"):
+            calls["socket"] = 0
+            calls["bind"].clear()
+            calls["connect"].clear()
             try:
-                carrier.connect("127.0.0.1", 9)
+                if method == "bind":
+                    carrier.bind(host, 9)
+                else:
+                    carrier.connect(host, 9)
             except CarrierError as exc:
-                if host.endswith(".az"):
-                    assert exc.code == "CAP7-NO-OS-DNS"
-            except Exception as exc:
-                raise AssertionError(host) from exc
+                assert exc.code == "L0-TARGET-REFUSED"
             else:
                 raise AssertionError(host)
-            assert all(host not in str(item) for item in binds)
+            assert calls["socket"] == 0
+            assert calls["bind"] == []
+            assert calls["connect"] == []
     finally:
-        carrier_mod.socket.socket = real_socket
+        restore()
+
+
+def _assert_c05() -> None:
+    _assert_public_quiet("bind")
+
+
+def _assert_c05b() -> None:
+    _assert_public_quiet("connect")
+
+
+def _assert_c01() -> None:
+    carrier = open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1")
+
+    class Sock:
+        def getsockname(self):
+            return ("192.168.1.5", 1)
+
+        def getpeername(self):
+            return ("127.0.0.1", 2)
+
+    carrier._sock = Sock()  # type: ignore[assignment]
+    assert carrier.readiness() != "READY"
+
+
+def _assert_c02() -> None:
+    carrier = open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1")
+
+    class Sock:
+        def getsockname(self):
+            return ("127.0.0.1", 1)
+
+        def getpeername(self):
+            return ("192.168.1.5", 2)
+
+    carrier._sock = Sock()  # type: ignore[assignment]
+    assert carrier.readiness() != "READY"
+
+
+def _quiet_later_gates():
+    import qnsd.spine.carrier as carrier_mod
+    from qnsd.spine.session import FLAGS as session_flags
+
+    saved = {
+        "endpoint": session_flags["enforce_endpoint_host"],
+        "open_endpoint": session_flags["enforce_open_endpoint_host"],
+        "open_host": carrier_mod.FLAGS["enforce_open_host"],
+        "bind_l0": carrier_mod.FLAGS["enforce_bind_l0"],
+        "bind_target": carrier_mod.FLAGS["enforce_bind_target"],
+        "connect_target": carrier_mod.FLAGS["enforce_connect_target"],
+        "numeric": carrier_mod.FLAGS["enforce_numeric_host"],
+    }
+    session_flags["enforce_endpoint_host"] = False
+    session_flags["enforce_open_endpoint_host"] = False
+    carrier_mod.FLAGS["enforce_open_host"] = False
+    carrier_mod.FLAGS["enforce_bind_l0"] = False
+    carrier_mod.FLAGS["enforce_bind_target"] = False
+    carrier_mod.FLAGS["enforce_connect_target"] = False
+    carrier_mod.FLAGS["enforce_numeric_host"] = False
+
+    def restore() -> None:
+        session_flags["enforce_endpoint_host"] = saved["endpoint"]
+        session_flags["enforce_open_endpoint_host"] = saved["open_endpoint"]
+        carrier_mod.FLAGS["enforce_open_host"] = saved["open_host"]
+        carrier_mod.FLAGS["enforce_bind_l0"] = saved["bind_l0"]
+        carrier_mod.FLAGS["enforce_bind_target"] = saved["bind_target"]
+        carrier_mod.FLAGS["enforce_connect_target"] = saved["connect_target"]
+        carrier_mod.FLAGS["enforce_numeric_host"] = saved["numeric"]
+
+    return restore
+
+
+def _assert_s10() -> None:
+    import io
+    import json
+    import tempfile
+    from contextlib import redirect_stdout
+    from pathlib import Path
+
+    from qnsd.spine.__main__ import main
+
+    restore_gates = _quiet_later_gates()
+    calls, restore_socket = _socket_counter()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            card = Path(tmp) / "card.json"
+            card.write_text(json.dumps({"handle": "#CPV0CWYPXP4"}), encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = main(
+                    [
+                        "--data-dir",
+                        tmp,
+                        "send",
+                        "--bind",
+                        "8.8.8.8",
+                        "--address",
+                        "127.0.0.1:9",
+                        "--card",
+                        str(card),
+                        "--text",
+                        "x",
+                        "--expected-tip",
+                        GENESIS,
+                    ]
+                )
+        assert rc == 2
+        assert "L0-TARGET-REFUSED" in buf.getvalue()
+        assert calls["socket"] == 0 and calls["bind"] == [] and calls["connect"] == []
+    finally:
+        restore_socket()
+        restore_gates()
+
+
+def _assert_s11() -> None:
+    import io
+    import json
+    import tempfile
+    from contextlib import redirect_stdout
+    from pathlib import Path
+
+    from qnsd.spine.__main__ import main
+
+    restore_gates = _quiet_later_gates()
+    calls, restore_socket = _socket_counter()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            card = Path(tmp) / "card.json"
+            card.write_text(json.dumps({"handle": "#CPV0CWYPXP4"}), encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = main(
+                    [
+                        "--data-dir",
+                        tmp,
+                        "send",
+                        "--bind",
+                        "127.0.0.1",
+                        "--address",
+                        "dns.google:9",
+                        "--card",
+                        str(card),
+                        "--text",
+                        "x",
+                        "--expected-tip",
+                        GENESIS,
+                    ]
+                )
+        assert rc == 2
+        assert "L0-TARGET-REFUSED" in buf.getvalue()
+        assert calls["socket"] == 0 and calls["bind"] == [] and calls["connect"] == []
+    finally:
+        restore_socket()
+        restore_gates()
+
+
+def _assert_s12() -> None:
+    import tempfile
+    from pathlib import Path
+
+    from qnsd.spine.session import Endpoint
+
+    carrier = open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1")
+    carrier.host = "8.8.8.8"
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            Endpoint(Path(tmp), carrier)
+        except CarrierError as exc:
+            assert exc.code == "L0-TARGET-REFUSED"
+        else:
+            raise AssertionError("endpoint stored a public bind address")
+
+
+def _assert_s13() -> None:
+    try:
+        open_carrier("d2d_lan", host="dns.google")
+    except CarrierError as exc:
+        assert exc.code == "L0-TARGET-REFUSED"
+    else:
+        raise AssertionError("open_carrier accepted a name")
+
+
+def _assert_s14() -> None:
+    import tempfile
+    from pathlib import Path
+
+    import qnsd.spine.carrier as carrier_mod
+    from qnsd.spine.session import FLAGS as session_flags
+    from qnsd.spine.session import open_endpoint
+
+    saved_open = carrier_mod.FLAGS["enforce_open_host"]
+    saved_endpoint = session_flags["enforce_endpoint_host"]
+    carrier_mod.FLAGS["enforce_open_host"] = False
+    session_flags["enforce_endpoint_host"] = False
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                open_endpoint(Path(tmp), host="8.8.8.8")
+            except CarrierError as exc:
+                assert exc.code == "L0-TARGET-REFUSED"
+            else:
+                raise AssertionError("open_endpoint accepted a public address")
+    finally:
+        carrier_mod.FLAGS["enforce_open_host"] = saved_open
+        session_flags["enforce_endpoint_host"] = saved_endpoint
 
 
 def _assert_l05() -> None:
@@ -500,6 +729,28 @@ def _assert_r01() -> None:
         checked = log.verify_all()
     assert checked["ok"] is True
     assert checked["count"] == 1
+
+
+def _assert_record_hash() -> None:
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from qnsd.spine.refusal import RefusalLog
+
+    private, _raw, public, _handle = key_from_seed(b"\x73" * 32)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "refusals.jsonl"
+        log = RefusalLog(path, private, public)
+        log.seal(reason="no", code="NO", claimed_hash=GENESIS, claimed_signer="")
+        lines = path.read_text(encoding="utf-8").splitlines()
+        row = json.loads(lines[0])
+        row["record_hash"] = "ab" * 32
+        lines[0] = json.dumps(row, sort_keys=True, separators=(",", ":"))
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        checked = log.verify_all()
+    assert checked["ok"] is False
+    assert checked["reason"] == "refusal link broken"
 
 
 def _assert_r02() -> None:
@@ -607,7 +858,15 @@ CASES = {
     "S01": (_assert_s01, SESSION_FLAGS, "enforce_local_handle"),
     "S02": (_assert_s02, SESSION_FLAGS, "enforce_peer_handle"),
     "S05": (_assert_s05, SESSION_FLAGS, "enforce_peer_card"),
-    "C05": (_assert_c05, CARRIER_FLAGS, "enforce_bind_l0"),
+    "C05": (_assert_c05, CARRIER_FLAGS, "enforce_bind_target"),
+    "C05b": (_assert_c05b, CARRIER_FLAGS, "enforce_connect_target"),
+    "C01": (_assert_c01, CARRIER_FLAGS, "enforce_local_loopback"),
+    "C02": (_assert_c02, CARRIER_FLAGS, "enforce_peer_loopback"),
+    "S10": (_assert_s10, SESSION_FLAGS, "enforce_cli_bind"),
+    "S11": (_assert_s11, SESSION_FLAGS, "enforce_cli_address"),
+    "S12": (_assert_s12, SESSION_FLAGS, "enforce_endpoint_host"),
+    "S13": (_assert_s13, CARRIER_FLAGS, "enforce_open_host"),
+    "S14": (_assert_s14, SESSION_FLAGS, "enforce_open_endpoint_host"),
     "L05": (_assert_l05, L0_FLAGS, "enforce_sidenet_allowlist"),
     "L07": (_assert_l07, L0_FLAGS, "enforce_trailing_dot"),
     "L10": (_assert_l10, L0_FLAGS, "enforce_nul"),
@@ -616,6 +875,7 @@ CASES = {
     "F03": (_assert_f03, FRAME_FLAGS, "enforce_nul"),
     "R01": (_assert_r01, REFUSAL_FLAGS, "enforce_stored_in_hash"),
     "R02": (_assert_r02, REFUSAL_FLAGS, "enforce_refusal_sig"),
+    "record-hash": (_assert_record_hash, REFUSAL_FLAGS, "enforce_record_hash"),
     "replay": (_assert_replay, SESSION_FLAGS, "enforce_persist_chain"),
     "explicit-tip": (_assert_explicit_tip, SESSION_FLAGS, "enforce_explicit_tip"),
 }

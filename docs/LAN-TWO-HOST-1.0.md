@@ -187,10 +187,18 @@ index form is `.aziel`. Cap-7 is not ICANN. 6to4 (`2002::/16`),
 Teredo (`2001:0::/32`), and IPv4-mapped addresses are not sidenet
 targets.
 
-The accept chain is stored in the data directory and reloaded when
-the process starts again. A captured frame is refused after that
-restart. Pass the tip from the last receipt as `--expected-tip`. The
-zero tip is only for a chain that has not accepted a frame. The
+The accept chain is stored at `spine/chain.json` in the data directory
+and reloaded when the process starts again. The file mode is `0600`.
+It has no hash link and is not authenticated. A local writer who
+deletes or replaces that file resets the tip. The next process then
+accepts a replay of a frame this data directory had already accepted.
+That is a known limit. `0600` keeps other accounts from reading the
+file. It does not stop the account that owns the directory.
+
+Pass the tip from the last receipt as `--expected-tip`. The zero tip
+is only for a chain that has not accepted a frame. `send` uses the
+next `seq` from this data directory's chain. `--seq` overrides that.
+A second packet is not seq 1. The
 bridge forward-dedup set is separate. It lives in that process, stops
 at 1024 hashes, and does not drop older ones. A restart forgets which
 hashes were forwarded. The refusal log stops at 1024 records and

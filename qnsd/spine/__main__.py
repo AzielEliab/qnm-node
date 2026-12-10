@@ -25,11 +25,11 @@ import sys
 from pathlib import Path
 
 from qnsd.spine.carrier import open_carrier
-from qnsd.spine.codec import GENESIS
+from qnsd.spine.codec import GENESIS, canonical_bytes
 from qnsd.spine.frame import accept_options, emit_packet
 from qnsd.spine.l0 import resolve_l0_target
 from qnsd.spine.session import FLAGS as SESSION_FLAGS
-from qnsd.spine.session import Endpoint
+from qnsd.spine.session import Endpoint, next_packet_seq
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -50,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     send.add_argument("--card", required=True, help="peer public card json")
     send.add_argument("--text", required=True)
     send.add_argument("--expected-tip", default=None)
+    send.add_argument("--seq", type=int, default=None, help="packet seq; omitted means the next stored seq")
     sub.add_parser("receipts")
     args = parser.parse_args(argv)
     root = Path(args.data_dir)
@@ -77,11 +78,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "listen" and SESSION_FLAGS["enforce_peer_card"] and not args.peer_card:
         print(json.dumps({"ok": False, "code": "PEER-CARD-REQUIRED", "reason": "listen refuses without a pinned sender", "live": False, "decryption_complete": False}))
         return 2
-    bind_target = resolve_l0_target(args.bind)
-    if not bind_target["ok"]:
-        print(json.dumps(bind_target))
-        return 2
-    if args.cmd == "send":
+    if SESSION_FLAGS["enforce_cli_bind"]:
+        bind_target = resolve_l0_target(args.bind)
+        if not bind_target["ok"]:
+            print(json.dumps(bind_target))
+            return 2
+    if args.cmd == "send" and SESSION_FLAGS["enforce_cli_address"]:
         address_host = args.address.rsplit(":", 1)[0]
         address_target = resolve_l0_target(address_host)
         if not address_target["ok"]:
@@ -125,22 +127,36 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if result["ok"] else 1
     host, port_text = args.address.rsplit(":", 1)
     card = json.loads(Path(args.card).read_text(encoding="utf-8"))
-    try:
-        node.carrier.connect(host, int(port_text))
-    except Exception as exc:
-        print(json.dumps(_carrier_refusal(exc)))
-        node.carrier.close()
+    seq = next_packet_seq(node.chain, node.handle, args.seq)
+    if seq < 1:
+        print(json.dumps({"ok": False, "code": "SEQ-REFUSED", "reason": "seq must start at 1", "live": False, "decryption_complete": False}))
         return 2
     packet = emit_packet(
         node.private,
         src_handle=node.handle,
         dst_handle=str(card["handle"]),
         public_key=node.public_key,
-        seq=1,
+        seq=seq,
         prev_hash=tip,
         payload=args.text.encode("utf-8"),
     )
+    try:
+        node.carrier.connect(host, int(port_text))
+    except Exception as exc:
+        print(json.dumps(_carrier_refusal(exc)))
+        node.carrier.close()
+        return 2
     node.send_frame(packet)
+    stored = node.ingest(
+        canonical_bytes(packet),
+        accept_options(expected_tip=tip, payload=args.text.encode("utf-8")),
+        inbound=False,
+    )
+    if not stored.get("ok"):
+        receipt = node.seal_step("send", stored)
+        print(json.dumps(receipt, sort_keys=True))
+        node.carrier.close()
+        return 1
     result = {
         "ok": True,
         "reason": "",

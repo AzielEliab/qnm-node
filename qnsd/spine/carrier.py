@@ -24,8 +24,13 @@ FLAGS = {
     "enforce_receive_only": True,
     "enforce_held": True,
     "enforce_bind_l0": True,
+    "enforce_bind_target": True,
+    "enforce_connect_target": True,
+    "enforce_local_loopback": True,
+    "enforce_peer_loopback": True,
     "enforce_numeric_host": True,
     "enforce_socket_ready": True,
+    "enforce_open_host": True,
     "enforce_absent": True,
     "enforce_clean_error": True,
 }
@@ -305,9 +310,11 @@ class Carrier:
                 local = sock.getsockname()[0]
             except (OSError, AttributeError):
                 return UNPROVEN
+            if not FLAGS["enforce_local_loopback"]:
+                local = "127.0.0.1"
         if not self._loopback(local):
             return UNPROVEN
-        if self._sock is not None:
+        if self._sock is not None and FLAGS["enforce_peer_loopback"]:
             try:
                 peer = self._sock.getpeername()[0]
             except (OSError, AttributeError):
@@ -406,7 +413,7 @@ class Carrier:
             return True
 
     def bind(self, host: str, port: int) -> None:
-        literal = _literal_connect_host(host)
+        literal = _literal_connect_host(host) if FLAGS["enforce_bind_target"] else str(host)
         number = _port(port)
         if number == 8891:
             raise CarrierError("CARRIER-PORT", "port 8891 is the local page")
@@ -452,7 +459,7 @@ class Carrier:
         self._peer_host = peer
 
     def connect(self, host: str, port: int, *, source_port: int = 0) -> None:
-        literal = _literal_connect_host(host)
+        literal = _literal_connect_host(host) if FLAGS["enforce_connect_target"] else str(host)
         number = _port(port)
         local = _local_bind(self.host, source_port)
         peer = _sockaddr(literal, number)
@@ -566,8 +573,6 @@ def require_literal_host(host: str) -> str:
     """Validate a configured bind address before it is stored on a carrier."""
     if not host:
         return ""
-    if not FLAGS["enforce_bind_l0"]:
-        return host
     return _literal_connect_host(host)
 
 
@@ -676,7 +681,8 @@ def open_carrier(carrier_id: str, *, scope: str = "", host: str = "127.0.0.1", p
     if probe is not None:
         row_probe = probe
     spec.pop("id")
-    host = require_literal_host(host)
+    if FLAGS["enforce_open_host"]:
+        host = require_literal_host(host)
     return Carrier(id=carrier_id, scope=scope, host=host, probe=row_probe, **spec)
 
 

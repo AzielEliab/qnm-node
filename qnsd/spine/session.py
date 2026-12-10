@@ -4,12 +4,14 @@ The carrier is given raw frame bytes and nothing else. Signature,
 ``prev_hash``, ``expected_tip``, the strict parser, and the snapshot
 run here.
 
-The accept chain (records and tips) is stored under the data
-directory and reloaded on the next process. A frame that was accepted
-is refused after a restart. The bridge forward-dedup set is separate
-and stays in that process only. A restart forgets which hashes the
-bridge already forwarded. ``listen`` requires a peer card. There is
-no default tip: the caller passes ``expected_tip``.
+The accept chain (records and tips) is stored as ``spine/chain.json``
+with mode ``0600``. The file has no hash link and is not authenticated.
+A local writer who deletes or replaces it resets the tip, and a replay
+of a frame this process had already accepted is then accepted. The bridge
+forward-dedup set is separate and stays in that process only. A
+restart forgets which hashes the bridge already forwarded. ``listen``
+requires a peer card. There is no default tip: the caller passes
+``expected_tip``.
 """
 
 from __future__ import annotations
@@ -38,6 +40,10 @@ FLAGS = {
     "enforce_peer_card": True,
     "enforce_persist_chain": True,
     "enforce_explicit_tip": True,
+    "enforce_cli_bind": True,
+    "enforce_cli_address": True,
+    "enforce_endpoint_host": True,
+    "enforce_open_endpoint_host": True,
 }
 
 
@@ -47,7 +53,7 @@ class Endpoint:
         self.root.mkdir(parents=True, exist_ok=True)
         self.carrier = carrier
         self.private, self.raw_key, self.public_key, self.handle = _load_or_create(self.root, seed)
-        if carrier.host:
+        if carrier.host and FLAGS["enforce_endpoint_host"]:
             carrier.host = require_literal_host(carrier.host)
         self.chain_path = self.root / "spine" / "chain.json"
         self.chain_error = ""
@@ -219,10 +225,24 @@ def _store_chain(path: Path, chain: dict[str, Any]) -> None:
     blob = json.dumps(chain, sort_keys=True, separators=(",", ":"))
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(blob, encoding="utf-8")
+    os.chmod(tmp, 0o600)
     os.replace(tmp, path)
+    os.chmod(path, 0o600)
+
+
+def next_packet_seq(chain: dict[str, Any], handle: str, explicit: int | None = None) -> int:
+    """Next packet ``seq``. An explicit value wins. Otherwise the stored tip plus one."""
+    if explicit is not None:
+        return int(explicit)
+    tip = ((chain.get("tips") or {}).get("packets") or {}).get(handle) or {}
+    if not tip:
+        return 1
+    return int(tip.get("seq") or 0) + 1
 
 
 def open_endpoint(root: Path, carrier_id: str = "d2d_lan", *, scope: str = REHEARSAL_SCOPE, host: str = "127.0.0.1") -> Endpoint:
+    if FLAGS["enforce_open_endpoint_host"]:
+        host = require_literal_host(host)
     return Endpoint(root, open_carrier(carrier_id, scope=scope, host=host))
 
 

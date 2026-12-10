@@ -561,6 +561,187 @@ def test_absent_hardware_is_a_refusal_and_full_seen_is_coded() -> None:
     assert capped["code"] == "BRIDGE-SEEN-FULL"
 
 
+def test_bind_and_connect_make_no_socket_call_for_public_targets(monkeypatch) -> None:
+    import qnsd.spine.carrier as carrier_mod
+
+    calls = {"socket": 0, "bind": [], "connect": []}
+
+    class Fake:
+        def __init__(self, *_args, **_kwargs) -> None:
+            calls["socket"] += 1
+
+        def bind(self, address) -> None:
+            calls["bind"].append(address)
+
+        def connect(self, address) -> None:
+            calls["connect"].append(address)
+
+        def close(self) -> None:
+            pass
+
+        def setsockopt(self, *_args) -> None:
+            pass
+
+        def settimeout(self, *_args) -> None:
+            pass
+
+        def listen(self, *_args) -> None:
+            pass
+
+    monkeypatch.setattr(carrier_mod.socket, "socket", lambda *_a, **_k: Fake())
+    carrier = open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1")
+    for host in ("8.8.8.8", "dns.google"):
+        calls["socket"] = 0
+        calls["bind"].clear()
+        calls["connect"].clear()
+        try:
+            carrier.bind(host, 9)
+        except CarrierError as exc:
+            assert exc.code == "L0-TARGET-REFUSED"
+        else:
+            raise AssertionError(host)
+        assert calls == {"socket": 0, "bind": [], "connect": []}
+        try:
+            carrier.connect(host, 9)
+        except CarrierError as exc:
+            assert exc.code == "L0-TARGET-REFUSED"
+        else:
+            raise AssertionError(host)
+        assert calls == {"socket": 0, "bind": [], "connect": []}
+
+
+class _NamedSock:
+    def __init__(self, local: str, peer: str) -> None:
+        self.local = local
+        self.peer = peer
+
+    def getsockname(self):
+        return (self.local, 1)
+
+    def getpeername(self):
+        return (self.peer, 2)
+
+
+def test_ready_requires_loopback_on_both_ends() -> None:
+    carrier = open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1")
+    carrier._sock = _NamedSock("192.168.1.5", "127.0.0.1")  # type: ignore[assignment]
+    assert carrier.readiness() != READY
+    carrier._sock = _NamedSock("127.0.0.1", "192.168.1.5")  # type: ignore[assignment]
+    assert carrier.readiness() != READY
+    carrier._sock = _NamedSock("127.0.0.1", "127.0.0.1")  # type: ignore[assignment]
+    assert carrier.readiness() == READY
+
+
+def test_chain_file_mode_and_deletion_allows_replay(tmp_path: Path) -> None:
+    import os
+    import stat
+
+    from qnsd.spine.session import Endpoint
+
+    sender = key_from_seed(b"\x71" * 32)
+    node = Endpoint(tmp_path, open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1"))
+    payload = b"chain-mode"
+    frame = emit_packet(
+        sender[0],
+        src_handle=sender[3],
+        dst_handle=node.handle,
+        public_key=sender[2],
+        seq=1,
+        prev_hash=GENESIS,
+        payload=payload,
+    )
+    raw = canonical_bytes(frame)
+    options = {**accept_options(expected_tip=GENESIS, payload=payload), "peer_handle": sender[3]}
+    assert node.ingest(raw, options)["ok"] is True
+    mode = stat.S_IMODE(os.stat(node.chain_path).st_mode)
+    assert mode == 0o600
+    node.chain_path.unlink()
+    restarted = Endpoint(tmp_path, open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1"))
+    assert restarted.ingest(raw, options)["ok"] is True
+
+
+def test_second_cli_send_uses_the_next_stored_seq(tmp_path: Path) -> None:
+    import json
+    import socket
+    import threading
+
+    from qnsd.spine.__main__ import main
+    from qnsd.spine.session import Endpoint, next_packet_seq
+
+    assert next_packet_seq({"tips": {"packets": {}}}, "h", 7) == 7
+    receiver = Endpoint(tmp_path / "recv", open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1"))
+    card = tmp_path / "recv.json"
+    card.write_text(json.dumps(receiver.public_card()), encoding="utf-8")
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen(2)
+    port = server.getsockname()[1]
+    frames: list[dict] = []
+
+    def _serve() -> None:
+        for _ in range(2):
+            conn, _addr = server.accept()
+            try:
+                header = b""
+                while len(header) < 4:
+                    header += conn.recv(4 - len(header))
+                length = int.from_bytes(header, "big")
+                body = b""
+                while len(body) < length:
+                    body += conn.recv(length - len(body))
+                frames.append(json.loads(body))
+            finally:
+                conn.close()
+        server.close()
+
+    thread = threading.Thread(target=_serve)
+    thread.start()
+    sender = tmp_path / "send"
+    first = main(
+        [
+            "--data-dir",
+            str(sender),
+            "send",
+            "--bind",
+            "127.0.0.1",
+            "--address",
+            f"127.0.0.1:{port}",
+            "--card",
+            str(card),
+            "--text",
+            "one",
+            "--expected-tip",
+            GENESIS,
+        ]
+    )
+    assert first == 0
+    public = json.loads((sender / "keys" / "public.json").read_text(encoding="utf-8"))
+    chain = json.loads((sender / "spine" / "chain.json").read_text(encoding="utf-8"))
+    tip = chain["tips"]["packets"][public["handle"]]
+    assert tip["seq"] == 1
+    second = main(
+        [
+            "--data-dir",
+            str(sender),
+            "send",
+            "--bind",
+            "127.0.0.1",
+            "--address",
+            f"127.0.0.1:{port}",
+            "--card",
+            str(card),
+            "--text",
+            "two",
+            "--expected-tip",
+            tip["hash"],
+        ]
+    )
+    thread.join(3)
+    assert second == 0
+    assert [row["seq"] for row in frames] == [1, 2]
+    assert frames[1]["prev_hash"] == tip["hash"]
+
+
 def test_cli_send_bind_is_refused_before_a_socket(tmp_path: Path, monkeypatch) -> None:
     import socket
 
