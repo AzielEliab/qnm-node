@@ -1,0 +1,86 @@
+"""Hash-linked refusal records.
+
+Each record carries an Ed25519 signature over its canonical body, and
+``prev_hash`` is the previous record hash. That is a tamper-evident
+link. It is not a claim that the log cannot be copied.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from qnsd.spine.codec import AUTHOR, GENESIS, WIRE, canonical_bytes, sha256_hex, sign_body, verify_signature
+
+
+class RefusalLog:
+    def __init__(self, path: Path, private: Ed25519PrivateKey, public_key: str) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.path.is_file():
+            self.path.write_text("", encoding="utf-8")
+        self.private = private
+        self.public_key = public_key
+        self.prev = self._last_hash()
+
+    def _last_hash(self) -> str:
+        prev = GENESIS
+        for line in self.path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            prev = str(row.get("record_hash") or prev)
+        return prev
+
+    def seal(self, *, reason: str, code: str, claimed_hash: str, claimed_signer: str) -> dict[str, Any]:
+        body = {
+            "v": WIRE,
+            "kind": "refusal",
+            "reason": reason,
+            "code": code,
+            "claimed_hash": claimed_hash,
+            "claimed_signer": claimed_signer,
+            "prev_hash": self.prev,
+            "public_key": self.public_key,
+            "decryption_complete": False,
+            "live": False,
+            "author": AUTHOR,
+        }
+        signed = sign_body(self.private, body)
+        record_hash = sha256_hex(canonical_bytes(body))
+        signed["record_hash"] = record_hash
+        signed["decryption_complete"] = False
+        signed["live"] = False
+        with self.path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(signed, sort_keys=True, separators=(",", ":")) + "\n")
+        self.prev = record_hash
+        return signed
+
+    def verify_all(self) -> dict[str, Any]:
+        prev = GENESIS
+        count = 0
+        for line in self.path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            body = {key: value for key, value in row.items() if key not in ("sig", "record_hash")}
+            digest = sha256_hex(canonical_bytes(body))
+            if row.get("prev_hash") != prev or row.get("record_hash") != digest:
+                return {"ok": False, "reason": "refusal link broken", "live": False, "decryption_complete": False}
+            if not verify_signature(str(row.get("public_key") or ""), body, str(row.get("sig") or "")):
+                return {"ok": False, "reason": "refusal signature does not verify", "live": False, "decryption_complete": False}
+            if row.get("decryption_complete") is not False or row.get("live") is not False:
+                return {"ok": False, "reason": "refusal honesty broken", "live": False, "decryption_complete": False}
+            prev = digest
+            count += 1
+        return {
+            "ok": True,
+            "count": count,
+            "tip": prev,
+            "live": False,
+            "decryption_complete": False,
+            "author": AUTHOR,
+        }

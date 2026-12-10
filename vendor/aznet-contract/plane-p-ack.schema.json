@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AzielEliab/aznet/contract/plane-p-ack.schema.json",
+  "title": "AZN-SPINE-FRAME-1.0 ack",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "kind", "src_handle", "dst_handle", "seq", "prev_hash", "payload_hash", "packet_id", "ack_level", "public_key", "sig"],
+  "properties": {
+    "v": { "const": "AZN-SPINE-FRAME-1.0" },
+    "kind": { "const": "ack" },
+    "src_handle": { "type": "string", "pattern": "^#[0-9A-HJKMNP-TV-Z]{11}$" },
+    "dst_handle": { "type": "string", "pattern": "^#[0-9A-HJKMNP-TV-Z]{11}$" },
+    "seq": { "type": "integer", "minimum": 1 },
+    "prev_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "payload_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "packet_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Frame hash of an accepted packet. The ack signer (src_handle) must be that packet's dst_handle. The ladder key is this hash plus the signer."
+    },
+    "ack_level": { "enum": ["received", "verified", "stored"] },
+    "public_key": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+    "sig": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+  }
+}

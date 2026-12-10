@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AzielEliab/aznet/contract/node-manifest.schema.json",
+  "title": "AZN-NODE-MANIFEST-1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "author",
+    "license",
+    "public_key",
+    "handle",
+    "bearers",
+    "relay_opt_in",
+    "bootstrap_addresses",
+    "nat_hole_punch",
+    "nat_peers_fall_back_to_relays",
+    "paid_satellite",
+    "satellite_spend",
+    "decryption_complete",
+    "dns",
+    "registers_tld",
+    "cap7_is_icann",
+    "public_icann",
+    "public_egress"
+  ],
+  "properties": {
+    "v": { "const": "AZN-NODE-MANIFEST-1.0" },
+    "author": { "const": "Aziel Eliab" },
+    "license": { "const": "Apache-2.0" },
+    "public_key": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+    "handle": { "type": "string", "pattern": "^#[0-9A-HJKMNP-TV-Z]{11}$" },
+    "bearers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lan", "wifi", "bluetooth", "rf", "photon", "am", "fm", "xm", "satellite"],
+      "properties": {
+        "lan": { "const": false },
+        "wifi": { "const": false },
+        "bluetooth": { "const": false },
+        "rf": { "const": false },
+        "photon": { "const": false },
+        "am": { "const": false },
+        "fm": { "const": false },
+        "xm": { "const": false },
+        "satellite": { "const": false }
+      }
+    },
+    "relay_opt_in": { "const": false },
+    "bootstrap_addresses": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+    },
+    "nat_hole_punch": { "const": false },
+    "nat_peers_fall_back_to_relays": { "const": true },
+    "paid_satellite": { "const": "HELD" },
+    "satellite_spend": { "const": false },
+    "decryption_complete": { "const": false },
+    "dns": { "const": false },
+    "registers_tld": { "const": false },
+    "cap7_is_icann": { "const": false },
+    "public_icann": { "const": false },
+    "public_egress": { "const": false }
+  }
+}

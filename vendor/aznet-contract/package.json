@@ -1,0 +1,12 @@
+{
+  "name": "aznet-spine-contract",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Design-source contract for the AZnet spine. Defaults off.",
+  "license": "Apache-2.0",
+  "author": "Aziel Eliab",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "drift": "node drift-check.mjs"
+  }
+}

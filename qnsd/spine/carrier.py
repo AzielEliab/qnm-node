@@ -1,0 +1,507 @@
+"""Carrier adapters. LAN TCP is the only implemented carrier.
+
+Readiness ``READY`` is limited to ``d2d_lan`` inside the same-host
+rehearsal scope. Every other row is ``NOT-READY``. Hardware that is
+absent is ``REFUSE`` / ``QNM-RADIO-ABSENT``. Nothing here is a mock
+LIVE. ``icann`` and ``cap7-egress`` stay ``AZP-BEARER-REFUSE``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import socket
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from qnsd.spine.codec import AUTHOR
+from qnsd.spine.l0 import resolve_l0_target
+
+FLAGS = {
+    "enforce_not_ready": True,
+    "enforce_receive_only": True,
+    "enforce_held": True,
+}
+
+READY = "READY"
+NOT_READY = "NOT-READY"
+UNPROVEN = "UNPROVEN"
+REHEARSAL_SCOPE = "same-host-rehearsal"
+ABSENT = "QNM-RADIO-ABSENT"
+CARRIER_NOT_READY = "CARRIER-NOT-READY"
+RECEIVE_ONLY = "RECEIVE-ONLY"
+CARRIER_HELD = "CARRIER-HELD"
+BEARER_REFUSE = "AZP-BEARER-REFUSE"
+
+Probe = Callable[[], bool]
+
+
+class CarrierError(Exception):
+    def __init__(self, code: str, detail: str = "", **extra: Any) -> None:
+        super().__init__(detail or code)
+        self.code = code
+        self.detail = detail or code
+        self.extra = extra
+
+
+def negotiate_bearer(name: str) -> dict[str, Any]:
+    """Refuse icann and cap7-egress. Do not paint them live."""
+    token = str(name or "").strip().lower()
+    if token in ("icann", "cap7-egress"):
+        return {
+            "ok": False,
+            "code": BEARER_REFUSE,
+            "bearer": token,
+            "live": False,
+            "public_icann": False,
+            "cap7_public_egress": False,
+            "fail_closed": True,
+            "author": AUTHOR,
+            "message": f"{token} is not an implemented bearer. Refused.",
+        }
+    return {
+        "ok": False,
+        "code": BEARER_REFUSE,
+        "bearer": token,
+        "live": False,
+        "public_icann": False,
+        "cap7_public_egress": False,
+        "fail_closed": True,
+        "author": AUTHOR,
+        "message": "Unknown bearer is refused. Nothing is painted LIVE.",
+    }
+
+
+def chunk_bytes(payload: bytes, mtu: int) -> list[bytes]:
+    """Split raw frame bytes the way a short-range carrier would.
+
+    Each chunk is index, count, then bytes. The spine frame is still
+    verified above the carrier, on the joined bytes.
+    """
+    if mtu < 16:
+        raise CarrierError("CARRIER-MTU", "mtu too small to chunk")
+    body = mtu - 8
+    parts = [payload[index : index + body] for index in range(0, len(payload), body)] or [b""]
+    count = len(parts)
+    return [index.to_bytes(4, "big") + count.to_bytes(4, "big") + part for index, part in enumerate(parts)]
+
+
+def join_chunks(chunks: list[bytes]) -> bytes:
+    rows = []
+    total = None
+    for blob in chunks:
+        if len(blob) < 8:
+            raise CarrierError("CARRIER-FRAMING", "short chunk")
+        index = int.from_bytes(blob[:4], "big")
+        count = int.from_bytes(blob[4:8], "big")
+        if total is None:
+            total = count
+        if count != total or index != len(rows):
+            raise CarrierError("CARRIER-FRAMING", "chunk order refused")
+        rows.append(blob[8:])
+    if total != len(rows):
+        raise CarrierError("CARRIER-FRAMING", "chunk count refused")
+    return b"".join(rows)
+
+
+def serial_frame(payload: bytes) -> bytes:
+    """Length plus SHA-256, then the raw spine frame bytes."""
+    digest = hashlib.sha256(payload).digest()
+    return len(payload).to_bytes(4, "big") + digest + payload
+
+
+def serial_unframe(blob: bytes) -> bytes:
+    if len(blob) < 36:
+        raise CarrierError("CARRIER-FRAMING", "serial frame short")
+    length = int.from_bytes(blob[:4], "big")
+    digest = blob[4:36]
+    payload = blob[36:]
+    if len(payload) != length or hashlib.sha256(payload).digest() != digest:
+        raise CarrierError("CARRIER-FRAMING", "serial hash refused")
+    return payload
+
+
+def _dev_present(patterns: tuple[str, ...]) -> bool:
+    root = Path("/dev")
+    sysfs = Path("/sys")
+    if not root.is_dir():
+        return False
+    for pattern in patterns:
+        if pattern.startswith("sys:"):
+            probe = sysfs / pattern[4:]
+            if probe.exists():
+                return True
+            continue
+        if any(root.glob(pattern)):
+            return True
+    return False
+
+
+def probe_serial() -> bool:
+    return _dev_present(("ttyUSB*", "ttyACM*", "ttyS*", "ttyAMA*"))
+
+
+def probe_sd_card() -> bool:
+    return _dev_present(("mmcblk*", "sys:block/mmcblk0", "sys:class/block/mmcblk0"))
+
+
+def probe_usb_drop() -> bool:
+    """A removable USB disk, not the machine's boot disk."""
+    block = Path("/sys/block")
+    if not block.is_dir():
+        return False
+    for node in block.glob("sd*"):
+        flag = node / "removable"
+        try:
+            if not flag.is_file() or flag.read_text(encoding="utf-8").strip() != "1":
+                continue
+            if "usb" in os.path.realpath(node / "device"):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def probe_photon() -> bool:
+    return _dev_present(("video*",))
+
+
+def probe_sdr() -> bool:
+    return _dev_present(("swradio*", "sys:class/sdr", "sys:bus/usb/drivers/dvb_usb_rtl28xxu"))
+
+
+def probe_nfc() -> bool:
+    from qnsd.phy import probe_nfc as phy_nfc
+
+    card = phy_nfc()
+    return bool(card.get("live"))
+
+
+def probe_wifi() -> bool:
+    from qnsd.phy import probe_wifi as phy_wifi
+
+    return bool(phy_wifi().get("live"))
+
+
+def probe_bluetooth() -> bool:
+    from qnsd.phy import probe_bluetooth as phy_bt
+
+    return bool(phy_bt().get("live"))
+
+
+def probe_cellular() -> bool:
+    from qnsd.phy import probe_cellular as phy_cell
+
+    return bool(phy_cell().get("live"))
+
+
+def _honesty(*, present: bool, held: bool = False, enabled: bool = True) -> dict[str, Any]:
+    if held or not enabled:
+        state = "HELD"
+        code = ABSENT
+        armed = False
+    elif present:
+        state = "ARMED"
+        code = ""
+        armed = True
+    else:
+        state = "REFUSE"
+        code = ABSENT
+        armed = False
+    return {
+        "state": state,
+        "code": code,
+        "armed": armed,
+        "hardware_present": bool(present) and not held,
+        "live": False,
+        "mock": False,
+        "enabled": bool(enabled) and not held,
+        "author": AUTHOR,
+    }
+
+
+@dataclass
+class Carrier:
+    """Moves raw AZN-SPINE-FRAME-1.0 bytes. It does not verify them."""
+
+    id: str
+    mtu: int
+    op: str
+    receive_only: bool = False
+    held: bool = False
+    enabled: bool = True
+    transmit: bool = False
+    implemented: bool = False
+    scope: str = ""
+    host: str = ""
+    modes: tuple[str, ...] = ()
+    framing: str = ""
+    parent: str = ""
+    probe: Probe | None = None
+    spend: bool = False
+    sku: bool = False
+    _sock: socket.socket | None = field(default=None, repr=False)
+    _server: socket.socket | None = field(default=None, repr=False)
+    _buf: bytearray = field(default_factory=bytearray, repr=False)
+
+    def readiness(self) -> str:
+        if self.id == "d2d_lan" and self.implemented:
+            if self.scope == REHEARSAL_SCOPE:
+                return READY
+            return UNPROVEN
+        return NOT_READY
+
+    def honesty(self) -> dict[str, Any]:
+        present = bool(self.probe()) if self.probe else False
+        if self.id == "d2d_lan":
+            present = True
+        row = _honesty(present=present, held=self.held, enabled=self.enabled)
+        row.update(
+            {
+                "id": self.id,
+                "op": self.op,
+                "mtu": self.mtu,
+                "readiness": self.readiness(),
+                "receive_only": self.receive_only,
+                "transmit": False if self.held or self.receive_only else self.transmit,
+                "held": self.held,
+                "spend": False,
+                "sku": False,
+                "decryption_complete": False,
+                "modes": list(self.modes),
+                "framing": self.framing,
+                "parent": self.parent,
+                "implemented": self.implemented,
+            }
+        )
+        if self.held:
+            row["enabled"] = False
+            row["live"] = False
+            row["transmit"] = False
+            row["spend"] = False
+            row["sku"] = False
+        return row
+
+    def send(self, payload: bytes) -> None:
+        if not isinstance(payload, (bytes, bytearray)):
+            raise CarrierError("CARRIER-BYTES", "carrier moves bytes only")
+        if self.held and FLAGS["enforce_held"]:
+            raise CarrierError(
+                CARRIER_HELD,
+                "paid path stays HELD",
+                enabled=False,
+                live=False,
+                transmit=False,
+                spend=False,
+                sku=False,
+            )
+        if self.receive_only and FLAGS["enforce_receive_only"]:
+            raise CarrierError(RECEIVE_ONLY, "receive-only carrier refuses send")
+        if self.readiness() == NOT_READY and FLAGS["enforce_not_ready"]:
+            raise CarrierError(CARRIER_NOT_READY, f"{self.id} is NOT-READY")
+        if len(payload) > self.mtu:
+            raise CarrierError("CARRIER-MTU", "frame exceeds the carrier mtu")
+        if self.id == "d2d_lan":
+            self._send_tcp(bytes(payload))
+            return
+        if self.id == "d2d_serial":
+            self._buf.extend(serial_frame(bytes(payload)))
+            return
+        self._buf.extend(bytes(payload))
+
+    def recv(self) -> bytes:
+        if self.readiness() == NOT_READY and FLAGS["enforce_not_ready"]:
+            raise CarrierError(CARRIER_NOT_READY, f"{self.id} is NOT-READY")
+        if self.held and FLAGS["enforce_held"]:
+            raise CarrierError(CARRIER_HELD, "paid path stays HELD", enabled=False, live=False, transmit=False)
+        if self.id == "d2d_lan":
+            return self._recv_tcp()
+        if self.id == "d2d_serial":
+            if not self._buf:
+                raise CarrierError("CARRIER-EMPTY", "no serial frame")
+            blob = bytes(self._buf)
+            self._buf.clear()
+            return serial_unframe(blob)
+        if not self._buf:
+            raise CarrierError("CARRIER-EMPTY", "no frame")
+        payload = bytes(self._buf)
+        self._buf.clear()
+        return payload
+
+    def bind(self, host: str, port: int) -> None:
+        target = resolve_l0_target(host, sidenet_available=True)
+        if not target["ok"]:
+            raise CarrierError(str(target["code"]), str(target["reason"]))
+        if port == 8891:
+            raise CarrierError("CARRIER-PORT", "port 8891 is the local page")
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host, port))
+        sock.listen(1)
+        self._server = sock
+        self.host = host
+
+    def accept(self) -> None:
+        if self._server is None:
+            raise CarrierError("CARRIER-BIND", "listener is not bound")
+        conn, _addr = self._server.accept()
+        conn.settimeout(5)
+        self._sock = conn
+
+    def connect(self, host: str, port: int, *, source_port: int = 0) -> None:
+        target = resolve_l0_target(host, sidenet_available=True)
+        if not target["ok"]:
+            raise CarrierError(str(target["code"]), str(target["reason"]))
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if self.host:
+            sock.bind((self.host, source_port))
+        sock.settimeout(5)
+        sock.connect((host, port))
+        self._sock = sock
+
+    def close(self) -> None:
+        for sock in (self._sock, self._server):
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+        self._sock = None
+        self._server = None
+
+    def _send_tcp(self, payload: bytes) -> None:
+        if self._sock is None:
+            raise CarrierError("CARRIER-DOWN", "lan tcp is not connected")
+        self._sock.sendall(len(payload).to_bytes(4, "big") + payload)
+
+    def _recv_tcp(self) -> bytes:
+        if self._sock is None:
+            raise CarrierError("CARRIER-DOWN", "lan tcp is not connected")
+        header = self._read_exact(4)
+        length = int.from_bytes(header, "big")
+        if length < 1 or length > self.mtu:
+            raise CarrierError("CARRIER-MTU", "frame length refused")
+        return self._read_exact(length)
+
+    def _read_exact(self, count: int) -> bytes:
+        assert self._sock is not None
+        buf = bytearray()
+        while len(buf) < count:
+            chunk = self._sock.recv(count - len(buf))
+            if not chunk:
+                raise CarrierError("CARRIER-DOWN", "connection closed")
+            buf.extend(chunk)
+        return bytes(buf)
+
+
+def _row(**kwargs: Any) -> dict[str, Any]:
+    base = {
+        "receive_only": False,
+        "held": False,
+        "enabled": True,
+        "transmit": False,
+        "implemented": False,
+        "modes": (),
+        "framing": "",
+        "parent": "",
+        "probe": None,
+        "spend": False,
+        "sku": False,
+        "mtu": 1024,
+    }
+    base.update(kwargs)
+    return base
+
+
+CATALOG: dict[str, dict[str, Any]] = {
+    row["id"]: row
+    for row in (
+        _row(id="d2d_lan", op="d2d_lan", mtu=65536, transmit=True, implemented=True, modes=("lan-tcp",), framing="length-prefix"),
+        _row(id="d2d_wifi", op="d2d_wifi", transmit=True, modes=("infrastructure", "wifi-direct"), probe=probe_wifi),
+        _row(id="wifi-direct", op="d2d_wifi", transmit=True, parent="d2d_wifi", modes=("wifi-direct",), probe=probe_wifi),
+        _row(id="d2d_bluetooth", op="d2d_bluetooth", transmit=True, modes=("ble-gatt", "rfcomm"), probe=probe_bluetooth),
+        _row(id="ble", op="d2d_bluetooth", transmit=True, parent="d2d_bluetooth", modes=("ble-gatt", "rfcomm"), probe=probe_bluetooth),
+        _row(id="d2d_rf", op="d2d_rf", transmit=True, modes=("cellular", "modemmanager"), probe=probe_cellular),
+        _row(
+            id="d2d_photon",
+            op="d2d_photon",
+            mtu=256,
+            transmit=True,
+            modes=("flash", "qr"),
+            framing="chunked",
+            probe=probe_photon,
+        ),
+        _row(id="qr", op="d2d_photon", mtu=256, transmit=True, parent="d2d_photon", modes=("qr",), framing="chunked", probe=probe_photon),
+        _row(id="d2d_nfc", op="d2d_nfc", mtu=180, transmit=True, modes=("tap",), framing="chunked", probe=probe_nfc),
+        _row(
+            id="d2d_serial",
+            op="d2d_serial",
+            mtu=1024,
+            transmit=True,
+            modes=("uart", "rs-232", "usb-serial"),
+            framing="length-hash",
+            probe=probe_serial,
+        ),
+        _row(id="usb_file_drop", op="usb_file_drop", mtu=65536, transmit=True, modes=("file-drop",), framing="file-drop", probe=probe_usb_drop),
+        _row(id="sd_card", op="sd_card", mtu=65536, transmit=True, parent="usb_file_drop", modes=("file-drop",), framing="file-drop", probe=probe_sd_card),
+        _row(id="am", op="am", receive_only=True, transmit=False, parent="d2d_rf", probe=probe_sdr),
+        _row(id="fm", op="fm", receive_only=True, transmit=False, parent="d2d_rf", probe=probe_sdr),
+        _row(
+            id="xm_sdars",
+            op="xm_sdars",
+            receive_only=True,
+            held=True,
+            enabled=False,
+            transmit=False,
+            parent="d2d_rf",
+            probe=None,
+        ),
+        _row(id="sat_rx", op="sat_rx", receive_only=True, transmit=False, parent="d2d_rf", probe=probe_sdr),
+        _row(
+            id="satellite_relay",
+            op="satellite_relay",
+            held=True,
+            enabled=False,
+            transmit=False,
+            receive_only=False,
+            probe=None,
+        ),
+    )
+}
+
+LOGGED_OPS = (
+    "d2d_lan",
+    "d2d_wifi",
+    "d2d_bluetooth",
+    "d2d_rf",
+    "d2d_photon",
+    "d2d_nfc",
+    "d2d_serial",
+    "usb_file_drop",
+    "sd_card",
+    "am",
+    "fm",
+    "xm_sdars",
+    "sat_rx",
+    "satellite_relay",
+)
+
+
+def registry_ids() -> tuple[str, ...]:
+    return tuple(CATALOG)
+
+
+def open_carrier(carrier_id: str, *, scope: str = "", host: str = "127.0.0.1", probe: Probe | None = None) -> Carrier:
+    if carrier_id not in CATALOG:
+        raise CarrierError(CARRIER_NOT_READY, f"{carrier_id} is not a logged carrier")
+    spec = dict(CATALOG[carrier_id])
+    row_probe = spec.pop("probe")
+    if probe is not None:
+        row_probe = probe
+    spec.pop("id")
+    return Carrier(id=carrier_id, scope=scope, host=host, probe=row_probe, **spec)
+
+
+def file_drop_ids() -> tuple[str, ...]:
+    return tuple(carrier_id for carrier_id, row in CATALOG.items() if row["framing"] == "file-drop")

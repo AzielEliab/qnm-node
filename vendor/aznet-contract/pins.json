@@ -1,0 +1,192 @@
+{
+  "v": "AZN-LOCAL-PINS-1.0",
+  "author": "Aziel Eliab",
+  "license": "Apache-2.0",
+  "approach": "AZ-LOCKSTEP-1.0",
+  "approach_file": "AzielEliab/aziel-runtime docs/LOCKSTEP.md",
+  "approach_sha": "2f916f747bcf273b84ae63cf449e6db530c449f6",
+  "imports_consumer_js": false,
+  "network": false,
+  "removes_features": false,
+  "union_only": true,
+  "local_pins_only": true,
+  "reviewed_anchor": "pins.json",
+  "repos": [
+    {
+      "repo": "AzielEliab/qnm-node",
+      "sha": "73c442fec0b106008f905777e62b9d7c8df6ec6a"
+    },
+    {
+      "repo": "AzielEliab/miragegrid",
+      "sha": "ee6a2b790ef6734cedaacf06538839f2c7bbedfa"
+    },
+    {
+      "repo": "AzielEliab/azbrowser",
+      "sha": "da254b7425872d9e7d585fd34d352a474b44fc5d"
+    },
+    {
+      "repo": "AzielEliab/azieltether",
+      "sha": "69cada3f614801ae317ef930c30d52d0e38c6e8f"
+    }
+  ],
+  "features": [
+    {
+      "id": "spine-wire",
+      "status": "required",
+      "marker": "AZN-SPINE-FRAME-1.0",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "node-manifest",
+      "status": "required",
+      "marker": "AZN-NODE-MANIFEST-1.0",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "identity-anchor",
+      "status": "required",
+      "marker": "ACT-RECEIPT-1.1",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "ack-received",
+      "status": "required",
+      "marker": "ack_level received",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "ack-verified",
+      "status": "required",
+      "marker": "ack_level verified",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "ack-stored",
+      "status": "required",
+      "marker": "ack_level stored",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "prev-hash",
+      "status": "required",
+      "marker": "prev_hash",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "cap7-not-icann",
+      "status": "required",
+      "marker": "cap7_is_icann",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "resolves-to-hub-false",
+      "status": "required",
+      "marker": "resolves_to_hub",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "confirm-required",
+      "status": "required",
+      "marker": "CONFIRM-REQUIRED",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "decryption-complete-false",
+      "status": "required",
+      "marker": "decryption_complete",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "bootstrap-one",
+      "status": "required",
+      "marker": "one bootstrap address",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "satellite-held",
+      "status": "required",
+      "marker": "paid satellite stays HELD",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "lockstep-approach",
+      "status": "required",
+      "marker": "AZ-LOCKSTEP-1.0",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "envelope-v2-cite",
+      "status": "required",
+      "marker": "FED-MESH-ENVELOPE-2",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "sealed-frame-cite",
+      "status": "required",
+      "marker": "AZRT-SEALED-FRAME-1.0",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "qnm-spine-send",
+      "status": "gap",
+      "repo": "AzielEliab/qnm-node",
+      "note": "qnm-node at the pinned sha sends QNS-PACKET-1.0 wrapping FED-MESH-ENVELOPE-2. It does not send AZN-SPINE-FRAME-1.0. Missing wiring is reported here and is not deleted."
+    },
+    {
+      "id": "azbrowser-spine-frame",
+      "status": "gap",
+      "repo": "AzielEliab/azbrowser",
+      "note": "azbrowser at the pinned sha has docs/FED-MESH-BROWSER-1.0.md and no AZN-SPINE-FRAME-1.0 sender."
+    },
+    {
+      "id": "azieltether-spine-frame",
+      "status": "gap",
+      "repo": "AzielEliab/azieltether",
+      "note": "azieltether at the pinned sha has docs/COLD-SHELF-TETHER.md and no spine frame."
+    },
+    {
+      "id": "cap7-shuffle-resolves-to-hub",
+      "status": "gap",
+      "repo": "AzielEliab/miragegrid",
+      "note": "docs/CAP7-SHUFFLE-1.0.md and miragegrid/cap7_shuffle.py site_record line 431 still set resolves_to_hub from real. This contract pins false and does not edit those files."
+    }
+  ],
+  "files": {
+    ".github/workflows/contract.yml": "478c7435a72632bd624a28717dfd94a34a3e02b3e3268ced4702fe958f4614bf",
+    "README.md": "e06207df5e99fc333fa008da78a1522044c316a9bc731d0ea34906c480039621",
+    "cap7-table.json": "ce4c868f637d173f7a27fc37cb9aea08e2afb64204ba60b76d475ef08185c262",
+    "cap7-table.md": "ee08929477d2b48d9b1aa195a3392ec4b4c358d48fe969572d0d9f737c930282",
+    "cap7-table.schema.json": "1baf03c6ca59076d123d716c1356d55d0ebac5ed9fbbfa8bbcd72531024c9379",
+    "drift-check.md": "aa1871021d406ce13f050fac05206a1b1a990567b108dac5ac0e96349b6d40d2",
+    "drift-check.mjs": "2056cb4d30ddb3c9a4092d1e97f405a94abe33edd8fcaa7447b0551bae3b9c93",
+    "l0-resolution.json": "3125e21423dea9eb0eae090eef7b4e0cf0b4200e190eed636d2fd7989e1c88fd",
+    "l0-resolution.md": "77544b02ee9a404462aeaf8f160a03f891c8b52733f4add8769dd55a4798a31a",
+    "l0-resolution.schema.json": "b035f30ef1b8f8a77ba257f2f04b7c92610e1b9b388261e275e8422ef7a04cce",
+    "lib/spine.mjs": "beaeb1211e15716eb92e06d4d7d12bd42e7fffce8c800c7fc0eab9eb7ac333c0",
+    "node-manifest.example.json": "a2f32f9395519e8e3662334bf16eb7fb67120b57c7f3a02f7872905e8c851522",
+    "node-manifest.md": "51a0cb37779e379de150c5cf865e53288ab5cc9e4ea645b95bf8f55521637838",
+    "node-manifest.schema.json": "6d86c06e833e9cb349da3d99eb9f756a8903ffed3ff935450e1df5edd2f8a287",
+    "package.json": "c133e4e9aec2f563ff1e9f7ed88687aca0d395b773d70fde31fdf44cdab7c290",
+    "plane-p-ack.schema.json": "23a2c3c75e03336e6da7c7dbb19b4bae4c79cdc9fa3e24b52ae923609a6b9c5c",
+    "plane-p-ack.vector.json": "5b0192060c121b2e290a8674d02b32c8f6d2ea8b1514bf3f3fb49aaa545cc1a8",
+    "plane-p-frame.md": "3b70b2974a73d3e31bb2a55e81fd82af5e1e2437a976c4421906c3768e8e141d",
+    "plane-p-frame.schema.json": "09d7482b7ae24392275a911ad597d179a88fa351ad649e1dedf99adb6999f1cc",
+    "plane-p-frame.vector.json": "82172a907de44ca2aff4c3cfe25f6f6497fef6a87751af536f957e66917a2dc1",
+    "receipt-envelope.md": "9af9fb88cb08ded1f7f19696cfb3bda1503fa2dfb1c69f145ee77593c85ea3ed",
+    "receipt-envelope.schema.json": "7e23e83d92a5887cd1cc0ee816de52fbd6a043d630f297ac4267c2b91dd4309d",
+    "scope-confirm.json": "bd462a80af9c1fcca716699ab6e7dfafedbfa487c9263931b01ad8207f7475dc",
+    "scope-confirm.md": "3cdfac1ae2fd72334618e997ee2b89e0060744c8f035d24d0789cb1d228a82f3",
+    "scope-confirm.schema.json": "11ac5bb750c01f0cf84928192e8cd6d2e54fea3a3d948de5ca43543739dbfe63",
+    "strict_json.py": "c50190c161fba036bbaaa3d215dac01f258b7967014364d6bfb2058a6850c444",
+    "test/cap7-table.test.mjs": "96cbcd219bc8b1d09a8bedef2f6eb4076a00a32431c31e30fee2c60856962442",
+    "test/drift-check.test.mjs": "f0312d47e502714ba71596a51658c868ad6d28135105e439f0ba5fc8c826ac79",
+    "test/helpers.mjs": "35722d4698a8f31ca12fced98f3956342a3e16fee695ccaf587cd5e23a007bb1",
+    "test/honesty.test.mjs": "7e8ab47e3b21bd0adea63e25b7d1805b95d5c5f20c2c7905b239a4fb3fea8ed6",
+    "test/l0-resolution.test.mjs": "c39f9e4a9961b38d63f44c967d4860fc4481a66ec52175af92b2e89989f2d5ca",
+    "test/node-manifest.test.mjs": "586d63f13732d4c4b4471b004b44cb001dbb6dde6256af691259db78d4fbb936",
+    "test/plane-p-frame.test.mjs": "5d00ef996b3043aac444fe639898bab9c58fd2b41e7f8201559290bf1ba39ee1",
+    "test/receipt-envelope.test.mjs": "ec98d04f084499a00ee98f609049d8dfdfa69bca1b2b1bc6133fc798b6996a39",
+    "test/scope-confirm.test.mjs": "03eb83b9a02937e60678424acbb1d46e70534dfc7c23baa7b2c760e79d1888a7",
+    "test/strict-json.test.mjs": "768e3df289b87088723eaa6208e8652900e36e2700294f009cb9b9d68a8720ba"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "v": "AZN-SCOPE-CONFIRM-1.0",
+  "author": "Aziel Eliab",
+  "license": "Apache-2.0",
+  "source_pr": "https://github.com/AzielEliab/aziel-runtime/pull/402",
+  "source_merged": false,
+  "scopes": ["read_only", "low_risk_write", "high_risk"],
+  "confirm_means": "boolean true",
+  "refusals": ["CONFIRM-REQUIRED", "TOOL-OUT-OF-SCOPE", "COST-HELD"],
+  "mutates_without_confirm": false,
+  "paid_satellite": "HELD"
+}
