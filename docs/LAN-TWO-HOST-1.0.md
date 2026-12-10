@@ -169,8 +169,10 @@ is the rehearsal. It is still one machine.
 one peer. Pass `--peer-card` with A's public JSON so B accepts only
 that sender, and only a frame whose `dst_handle` is B. A numeric
 address such as `134744072` or `0x8080808` is the same address as
-`8.8.8.8` and is refused. A `.az` name is an ICANN ccTLD. A `.aziel`
-name is Cap-7 and is not looked up in OS DNS.
+`8.8.8.8` and is refused. `.az` is an internal Cap-7 mesh suffix.
+Azerbaijan holds that string as an ICANN ccTLD, so this node never
+sends a `.az` lookup to system DNS. The public index form is
+`.aziel`. Cap-7 is not ICANN.
 
 The bridge remembers forwarded frame hashes only in this process.
 That replay set is volatile: a restart forgets it. It stops at 1024

@@ -382,17 +382,15 @@ class Carrier:
         return payload
 
     def bind(self, host: str, port: int) -> None:
-        target = resolve_l0_target(host, sidenet_available=True)
-        if not target["ok"]:
-            raise CarrierError(str(target["code"]), str(target["reason"]))
+        literal = _literal_connect_host(host)
         if port == 8891:
             raise CarrierError("CARRIER-PORT", "port 8891 is the local page")
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((host, port))
+        sock.bind((literal, port))
         sock.listen(1)
         self._server = sock
-        self.host = host
+        self.host = literal
 
     def accept(self, timeout: float = 30.0) -> None:
         if self._server is None:
@@ -412,14 +410,12 @@ class Carrier:
         self._peer_host = peer
 
     def connect(self, host: str, port: int, *, source_port: int = 0) -> None:
-        target = resolve_l0_target(host, sidenet_available=True)
-        if not target["ok"]:
-            raise CarrierError(str(target["code"]), str(target["reason"]))
+        literal = _literal_connect_host(host)
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         if self.host:
             sock.bind((self.host, source_port))
         sock.settimeout(5)
-        sock.connect((host, port))
+        sock.connect((literal, port))
         self._sock = sock
         try:
             self._peer_host = str(sock.getpeername()[0])
@@ -459,6 +455,19 @@ class Carrier:
                 raise CarrierError("CARRIER-DOWN", "connection closed")
             buf.extend(chunk)
         return bytes(buf)
+
+
+def _literal_connect_host(host: str) -> str:
+    """Return a literal IP. A name, including ``.az``, never reaches the OS resolver."""
+    target = resolve_l0_target(host, sidenet_available=True)
+    if not target["ok"]:
+        raise CarrierError(str(target["code"] or "L0-TARGET-REFUSED"), str(target["reason"]))
+    literal = str(target["host"])
+    try:
+        ipaddress.ip_address(literal)
+    except ValueError as exc:
+        raise CarrierError("CAP7-NO-OS-DNS", "name is not a literal address") from exc
+    return literal
 
 
 def _row(**kwargs: Any) -> dict[str, Any]:

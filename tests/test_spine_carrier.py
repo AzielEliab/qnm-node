@@ -95,10 +95,14 @@ def test_l0_refuses_numeric_aliases_and_cap7_names() -> None:
     az = resolve_l0_target("garden.az")
     assert az["ok"] is False
     assert az["host"] == ""
-    assert az["reason"] == "icann name refused as an l0 target"
+    assert az["code"] == "CAP7-NO-OS-DNS"
+    assert az["public_index"] == "garden.aziel"
+    assert az["cap7_is_icann"] is False
+    assert az["os_dns"] is False
     cap7 = resolve_l0_target("garden.aziel")
     assert cap7["ok"] is False
     assert cap7["code"] == "CAP7-NO-OS-DNS"
+    assert cap7["public_index"] == "garden.aziel"
     assert cap7["host"] == ""
     source = Path(__file__).resolve().parents[1].joinpath("qnsd/spine/l0.py").read_text(encoding="utf-8")
     assert "getaddrinfo" not in source
@@ -127,6 +131,36 @@ def test_accept_times_out_and_serial_ignores_phantom_uart(tmp_path: Path) -> Non
     assert probe_serial(dev, sysfs) is False
     (dev / "ttyUSB0").write_text("", encoding="utf-8")
     assert probe_serial(dev, sysfs) is True
+
+
+def test_dot_az_is_cap7_and_never_calls_system_dns(monkeypatch) -> None:
+    import socket
+
+    def _dns(*_args, **_kwargs):
+        raise AssertionError("system dns")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _dns)
+    monkeypatch.setattr(socket, "gethostbyname", _dns)
+    monkeypatch.setattr("qnsd.spine.l0.socket.getaddrinfo", _dns)
+    monkeypatch.setattr("qnsd.spine.l0.socket.gethostbyname", _dns)
+    monkeypatch.setattr("qnsd.spine.carrier.socket.getaddrinfo", _dns)
+    monkeypatch.setattr("qnsd.spine.carrier.socket.gethostbyname", _dns)
+    for name in ("garden.az", "Garden.AZ", "az", "notes.aziel"):
+        refused = resolve_l0_target(name)
+        assert refused["code"] == "CAP7-NO-OS-DNS"
+        assert refused["host"] == ""
+        assert refused["os_dns"] is False
+        assert refused["cap7_is_icann"] is False
+        assert not str(refused["public_index"]).endswith(".az")
+    assert resolve_l0_target("garden.az")["public_index"] == "garden.aziel"
+    assert resolve_l0_target("notes.aziel")["public_index"] == "notes.aziel"
+    carrier = open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1")
+    try:
+        carrier.connect("garden.az", 9)
+    except CarrierError as exc:
+        assert exc.code == "CAP7-NO-OS-DNS"
+    else:
+        raise AssertionError("a .az name reached the socket")
 
 
 def test_l0_refuses_hub_and_icann() -> None:

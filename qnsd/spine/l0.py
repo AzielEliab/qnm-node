@@ -40,7 +40,6 @@ ICANN_TLDS = frozenset(
         "xyz",
         "ai",
         "ru",
-        "az",
     }
 )
 LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
@@ -55,6 +54,9 @@ def _closed(reason: str, code: str = "L0-TARGET-REFUSED") -> dict[str, Any]:
         "host": "",
         "used_fallback": False,
         "cap7_resolves_to_hub": False,
+        "cap7_is_icann": False,
+        "os_dns": False,
+        "public_index": "",
         "decryption_complete": False,
         "live": False,
         "author": AUTHOR,
@@ -72,6 +74,9 @@ def _open(host: str) -> dict[str, Any]:
         "used_fallback": False,
         "answer_scope": "aznet-sidenet",
         "cap7_resolves_to_hub": False,
+        "cap7_is_icann": False,
+        "os_dns": False,
+        "public_index": "",
         "decryption_complete": False,
         "live": False,
         "author": AUTHOR,
@@ -109,7 +114,24 @@ def _ip_sidenet(host: str) -> bool:
 
 
 def _is_cap7_name(host: str) -> bool:
-    return host == "aziel" or host.endswith(".aziel")
+    """``.az`` is the internal Cap-7 mesh suffix. ``.aziel`` is the public index.
+
+    Azerbaijan holds the ICANN ccTLD ``.az``. A Cap-7 name is not that
+    zone, and this function does not ask the operating system to look
+    one up.
+    """
+    return host in ("az", "aziel") or host.endswith(".az") or host.endswith(".aziel")
+
+
+def public_index_name(name: str) -> str:
+    """Index-facing form. The suffix is ``.aziel``, never ``.az``."""
+    for suffix in (".aziel", ".az"):
+        if name.endswith(suffix):
+            label = name[: -len(suffix)]
+            if label and "." not in label and LABEL.match(label):
+                return label + ".aziel"
+            return ""
+    return ""
 
 
 def _is_hub(host: str) -> bool:
@@ -151,7 +173,9 @@ def resolve_l0_target(host: str, *, sidenet_available: bool = True) -> dict[str,
     if FLAGS["enforce_hub"] and _is_hub(name):
         return _closed("hub hostname refused as an l0 target")
     if _is_cap7_name(name):
-        return _closed("cap-7 name is not an os dns lookup", "CAP7-NO-OS-DNS")
+        closed = _closed("cap-7 name is not an os dns lookup", "CAP7-NO-OS-DNS")
+        closed["public_index"] = public_index_name(name)
+        return closed
     alias = canonical_ip(name)
     if alias is not None:
         name = alias
