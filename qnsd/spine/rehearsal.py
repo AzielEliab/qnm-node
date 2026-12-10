@@ -365,7 +365,7 @@ def main() -> int:
         return 1
     if codes["depth-33"] != "JSON_DEPTH":
         return 1
-    if codes["nfc-not-ready"] != CARRIER_NOT_READY or codes["serial-not-ready"] != CARRIER_NOT_READY:
+    if codes["nfc-not-ready"] != "QNM-RADIO-ABSENT" or codes["serial-not-ready"] != CARRIER_NOT_READY:
         return 1
     if codes["am-receive-only"] != RECEIVE_ONLY or codes["satellite-held"] != CARRIER_HELD:
         return 1

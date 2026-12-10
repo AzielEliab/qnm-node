@@ -23,6 +23,11 @@ FLAGS = {
     "enforce_not_ready": True,
     "enforce_receive_only": True,
     "enforce_held": True,
+    "enforce_bind_l0": True,
+    "enforce_numeric_host": True,
+    "enforce_socket_ready": True,
+    "enforce_absent": True,
+    "enforce_clean_error": True,
 }
 
 READY = "READY"
@@ -290,18 +295,25 @@ class Carrier:
             return NOT_READY
         if self.scope != REHEARSAL_SCOPE:
             return UNPROVEN
-        local = self.host
-        peer = self._peer_host
-        if self._sock is not None and hasattr(self._sock, "getsockname"):
+        sock = self._sock or self._server
+        if sock is None:
+            if FLAGS["enforce_socket_ready"]:
+                return UNPROVEN
+            local = self.host
+        else:
             try:
-                local = self._sock.getsockname()[0]
-                peer = self._sock.getpeername()[0]
-            except OSError:
+                local = sock.getsockname()[0]
+            except (OSError, AttributeError):
                 return UNPROVEN
         if not self._loopback(local):
             return UNPROVEN
-        if peer and not self._loopback(peer):
-            return UNPROVEN
+        if self._sock is not None:
+            try:
+                peer = self._sock.getpeername()[0]
+            except (OSError, AttributeError):
+                peer = ""
+            if peer and not self._loopback(peer):
+                return UNPROVEN
         return READY
 
     def honesty(self) -> dict[str, Any]:
@@ -350,6 +362,8 @@ class Carrier:
             )
         if self.receive_only and FLAGS["enforce_receive_only"]:
             raise CarrierError(RECEIVE_ONLY, "receive-only carrier refuses send")
+        if self._hardware_absent():
+            raise CarrierError(ABSENT, "hardware absent")
         if self.readiness() == NOT_READY and FLAGS["enforce_not_ready"]:
             raise CarrierError(CARRIER_NOT_READY, f"{self.id} is NOT-READY")
         if len(payload) > self.mtu:
@@ -363,10 +377,12 @@ class Carrier:
         self._buf.extend(bytes(payload))
 
     def recv(self) -> bytes:
-        if self.readiness() == NOT_READY and FLAGS["enforce_not_ready"]:
-            raise CarrierError(CARRIER_NOT_READY, f"{self.id} is NOT-READY")
         if self.held and FLAGS["enforce_held"]:
             raise CarrierError(CARRIER_HELD, "paid path stays HELD", enabled=False, live=False, transmit=False)
+        if self._hardware_absent():
+            raise CarrierError(ABSENT, "hardware absent")
+        if self.readiness() == NOT_READY and FLAGS["enforce_not_ready"]:
+            raise CarrierError(CARRIER_NOT_READY, f"{self.id} is NOT-READY")
         if self.id == "d2d_lan":
             return self._recv_tcp()
         if self.id == "d2d_serial":
@@ -381,16 +397,42 @@ class Carrier:
         self._buf.clear()
         return payload
 
+    def _hardware_absent(self) -> bool:
+        if not FLAGS["enforce_absent"] or self.id == "d2d_lan" or self.probe is None:
+            return False
+        try:
+            return not bool(self.probe())
+        except (TypeError, ValueError, OSError):
+            return True
+
     def bind(self, host: str, port: int) -> None:
         literal = _literal_connect_host(host)
-        if port == 8891:
+        number = _port(port)
+        if number == 8891:
             raise CarrierError("CARRIER-PORT", "port 8891 is the local page")
+        sockaddr = _sockaddr(literal, number)
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((literal, port))
-        sock.listen(1)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(sockaddr)
+            sock.listen(1)
+        except TimeoutError as exc:
+            sock.close()
+            raise CarrierError("CARRIER-TIMEOUT", "bind timed out") from exc
+        except OverflowError as exc:
+            sock.close()
+            raise CarrierError("CARRIER-OVERFLOW", "port refused") from exc
+        except TypeError as exc:
+            sock.close()
+            raise CarrierError("CARRIER-TYPE", "address refused") from exc
+        except OSError as exc:
+            sock.close()
+            raise CarrierError("CARRIER-OS", "bind refused") from exc
         self._server = sock
-        self.host = literal
+        try:
+            self.host = str(sock.getsockname()[0])
+        except OSError:
+            self.host = literal
 
     def accept(self, timeout: float = 30.0) -> None:
         if self._server is None:
@@ -411,16 +453,32 @@ class Carrier:
 
     def connect(self, host: str, port: int, *, source_port: int = 0) -> None:
         literal = _literal_connect_host(host)
+        number = _port(port)
+        local = _local_bind(self.host, source_port)
+        peer = _sockaddr(literal, number)
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        if self.host:
-            sock.bind((self.host, source_port))
-        sock.settimeout(5)
-        sock.connect((literal, port))
+        try:
+            if local is not None:
+                sock.bind(local)
+            sock.settimeout(5)
+            sock.connect(peer)
+        except TimeoutError as exc:
+            sock.close()
+            raise CarrierError("CARRIER-TIMEOUT", "connect timed out") from exc
+        except OverflowError as exc:
+            sock.close()
+            raise CarrierError("CARRIER-OVERFLOW", "port refused") from exc
+        except TypeError as exc:
+            sock.close()
+            raise CarrierError("CARRIER-TYPE", "address refused") from exc
+        except OSError as exc:
+            sock.close()
+            raise CarrierError("CARRIER-OS", "connect refused") from exc
         self._sock = sock
         try:
             self._peer_host = str(sock.getpeername()[0])
         except OSError:
-            self._peer_host = host
+            self._peer_host = literal
 
     def close(self) -> None:
         for sock in (self._sock, self._server):
@@ -457,17 +515,60 @@ class Carrier:
         return bytes(buf)
 
 
+def _port(port: int) -> int:
+    if not FLAGS["enforce_clean_error"]:
+        return int(port)
+    try:
+        number = int(port)
+    except (TypeError, ValueError) as exc:
+        raise CarrierError("CARRIER-TYPE", "port refused") from exc
+    if isinstance(port, bool) or number < 0 or number > 65535:
+        raise CarrierError("CARRIER-OVERFLOW", "port refused")
+    return number
+
+
 def _literal_connect_host(host: str) -> str:
-    """Return a literal IP. A name, including ``.az``, never reaches the OS resolver."""
+    """Return a literal IPv4 address. A name never reaches the OS resolver."""
     target = resolve_l0_target(host, sidenet_available=True)
     if not target["ok"]:
         raise CarrierError(str(target["code"] or "L0-TARGET-REFUSED"), str(target["reason"]))
     literal = str(target["host"])
     try:
-        ipaddress.ip_address(literal)
+        parsed = ipaddress.ip_address(literal)
     except ValueError as exc:
         raise CarrierError("CAP7-NO-OS-DNS", "name is not a literal address") from exc
-    return literal
+    if parsed.version != 4:
+        raise CarrierError("AF-INET-LITERAL", "af_inet accepts an ipv4 literal only")
+    return str(parsed)
+
+
+def _sockaddr(host: str, port: int) -> tuple[str, int]:
+    """Numeric IPv4 sockaddr. ``AI_NUMERICHOST`` does not look up a name."""
+    if not FLAGS["enforce_numeric_host"]:
+        return (host, port)
+    try:
+        infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM, 0, socket.AI_NUMERICHOST)
+    except (socket.gaierror, UnicodeError, OverflowError, TypeError) as exc:
+        raise CarrierError("CAP7-NO-OS-DNS", "numeric host refused") from exc
+    sockaddr = infos[0][4]
+    return (str(sockaddr[0]), int(sockaddr[1]))
+
+
+def _local_bind(host: str, source_port: int) -> tuple[str, int] | None:
+    if not host:
+        return None
+    if not FLAGS["enforce_bind_l0"]:
+        return (host, source_port)
+    return _sockaddr(_literal_connect_host(host), _port(source_port))
+
+
+def require_literal_host(host: str) -> str:
+    """Validate a configured bind address before it is stored on a carrier."""
+    if not host:
+        return ""
+    if not FLAGS["enforce_bind_l0"]:
+        return host
+    return _literal_connect_host(host)
 
 
 def _row(**kwargs: Any) -> dict[str, Any]:
@@ -575,6 +676,7 @@ def open_carrier(carrier_id: str, *, scope: str = "", host: str = "127.0.0.1", p
     if probe is not None:
         row_probe = probe
     spec.pop("id")
+    host = require_literal_host(host)
     return Carrier(id=carrier_id, scope=scope, host=host, probe=row_probe, **spec)
 
 

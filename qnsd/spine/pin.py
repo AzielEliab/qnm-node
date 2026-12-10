@@ -2,6 +2,10 @@
 
 The constants are the lock. A vendored byte that changes without a
 matching constant fails the drift test.
+
+The vendored tree is the ``contract/`` directory only. Its node tests
+(``node --test contract/test/*.test.mjs``) expect the aznet repository
+layout, including ``aznet.names``. They are not run from this checkout.
 """
 
 from __future__ import annotations

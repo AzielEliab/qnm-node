@@ -1,12 +1,14 @@
 """Hash-linked refusal records.
 
-Each record carries an Ed25519 signature over its canonical body, and
+``verify_all`` checks each stored line. The line's Ed25519 signature
+is over the canonical body that was written, including ``stored``.
 ``prev_hash`` is the previous record hash. That is a tamper-evident
 link. It is not a claim that the log cannot be copied.
 
-The log stops at ``MAX_REFUSALS`` records. It does not drop earlier
-lines. Replay state for forwarding lives in the bridge process and is
-volatile: a restart forgets which frame hashes were forwarded.
+The log stops at ``MAX_REFUSALS`` records and answers
+``REFUSAL-LOG-FULL``. It does not drop earlier lines. The bridge
+forward-dedup set is separate and stays in that process. A restart
+forgets which frame hashes were forwarded. The accept chain does not.
 """
 
 from __future__ import annotations
@@ -20,6 +22,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from qnsd.spine.codec import AUTHOR, GENESIS, WIRE, canonical_bytes, sha256_hex, sign_body, verify_signature
 
 MAX_REFUSALS = 1024
+
+FLAGS = {
+    "enforce_stored_in_hash": True,
+    "enforce_refusal_sig": True,
+}
 
 
 class RefusalLog:
@@ -78,10 +85,13 @@ class RefusalLog:
             "live": False,
             "author": AUTHOR,
         }
+        if FLAGS["enforce_stored_in_hash"]:
+            body["stored"] = True
         signed = sign_body(self.private, body)
         record_hash = sha256_hex(canonical_bytes(body))
         signed["record_hash"] = record_hash
-        signed["stored"] = True
+        if not FLAGS["enforce_stored_in_hash"]:
+            signed["stored"] = True
         signed["decryption_complete"] = False
         signed["live"] = False
         with self.path.open("a", encoding="utf-8") as handle:
@@ -99,9 +109,9 @@ class RefusalLog:
             body = {key: value for key, value in row.items() if key not in ("sig", "record_hash")}
             digest = sha256_hex(canonical_bytes(body))
             if row.get("prev_hash") != prev or row.get("record_hash") != digest:
-                return {"ok": False, "reason": "refusal link broken", "live": False, "decryption_complete": False}
-            if not verify_signature(str(row.get("public_key") or ""), body, str(row.get("sig") or "")):
-                return {"ok": False, "reason": "refusal signature does not verify", "live": False, "decryption_complete": False}
+                return {"ok": False, "reason": "refusal link broken", "count": count, "live": False, "decryption_complete": False}
+            if FLAGS["enforce_refusal_sig"] and not verify_signature(str(row.get("public_key") or ""), body, str(row.get("sig") or "")):
+                return {"ok": False, "reason": "refusal signature does not verify", "count": count, "live": False, "decryption_complete": False}
             if row.get("decryption_complete") is not False or row.get("live") is not False:
                 return {"ok": False, "reason": "refusal honesty broken", "live": False, "decryption_complete": False}
             prev = digest

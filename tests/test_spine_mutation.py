@@ -14,6 +14,8 @@ from qnsd.spine.frame import accept_frame, accept_frame_bytes, accept_options, e
 from qnsd.spine.bridge import FLAGS as BRIDGE_FLAGS
 from qnsd.spine.l0 import FLAGS as L0_FLAGS
 from qnsd.spine.l0 import resolve_l0_target
+from qnsd.spine.refusal import FLAGS as REFUSAL_FLAGS
+from qnsd.spine.session import FLAGS as SESSION_FLAGS
 from qnsd.spine.snapshot import FLAGS as SNAP_FLAGS
 from qnsd.spine.snapshot import snapshot_frame
 from qnsd.spine.strict import FLAGS as STRICT_FLAGS
@@ -157,7 +159,7 @@ def _assert_icann() -> None:
 
 def _assert_not_ready() -> None:
     try:
-        open_carrier("d2d_nfc", probe=lambda: False).send(b"{}")
+        open_carrier("d2d_nfc", probe=lambda: True).send(b"{}")
     except CarrierError as exc:
         assert exc.code == "CARRIER-NOT-READY"
         return
@@ -242,6 +244,330 @@ def _assert_unverified_forward() -> None:
     assert BRIDGE_FLAGS["enforce_verify_before_forward"] is True
 
 
+def _assert_s01() -> None:
+    import tempfile
+    from pathlib import Path
+
+    from qnsd.spine.session import Endpoint
+
+    sender, receiver, frame = _packet()
+    with tempfile.TemporaryDirectory() as tmp:
+        node = Endpoint(Path(tmp), open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1"))
+        stranger = emit_packet(
+            sender[0],
+            src_handle=sender[3],
+            dst_handle=receiver[3],
+            public_key=sender[2],
+            seq=1,
+            prev_hash=GENESIS,
+            payload=b"mutant",
+        )
+        result = node.ingest(canonical_bytes(stranger), accept_options(expected_tip=GENESIS, payload=b"mutant"))
+    assert result["reason"] == "destination is not this node"
+    assert node.handle != receiver[3]
+
+
+def _assert_s02() -> None:
+    import tempfile
+    from pathlib import Path
+
+    from qnsd.spine.session import Endpoint
+
+    sender, _receiver, frame = _packet()
+    other = key_from_seed(b"\x24" * 32)
+    with tempfile.TemporaryDirectory() as tmp:
+        node = Endpoint(Path(tmp), open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1"))
+        aimed = emit_packet(
+            sender[0],
+            src_handle=sender[3],
+            dst_handle=node.handle,
+            public_key=sender[2],
+            seq=1,
+            prev_hash=GENESIS,
+            payload=b"mutant",
+        )
+        result = node.ingest(
+            canonical_bytes(aimed),
+            accept_options(expected_tip=GENESIS, payload=b"mutant"),
+            peer_handle=other[3],
+        )
+    assert result["reason"] == "peer is not the pinned sender"
+
+
+def _assert_s05() -> None:
+    import io
+    import socket
+    import tempfile
+    import threading
+    from contextlib import redirect_stdout
+    from pathlib import Path
+
+    from qnsd.spine.__main__ import main
+    from qnsd.spine.session import Endpoint
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        receiver = Endpoint(root / "recv", open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1"))
+        stranger = Endpoint(root / "stranger", open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1"))
+        sender = key_from_seed(b"\x25" * 32)
+        card = root / "stranger.json"
+        card.write_text(__import__("json").dumps(stranger.public_card()), encoding="utf-8")
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+        held: dict[str, int] = {}
+
+        def _listen() -> None:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                held["rc"] = main(
+                    [
+                        "--data-dir",
+                        str(root / "recv"),
+                        "listen",
+                        "--bind",
+                        "127.0.0.1",
+                        "--port",
+                        str(port),
+                        "--peer-card",
+                        str(card),
+                        "--expected-tip",
+                        GENESIS,
+                        "--accept-timeout",
+                        "3",
+                    ]
+                )
+            held["out"] = buf.getvalue()
+
+        thread = threading.Thread(target=_listen)
+        thread.start()
+        client = None
+        try:
+            for _ in range(50):
+                try:
+                    client = socket.create_connection(("127.0.0.1", port), 0.2)
+                    break
+                except OSError:
+                    __import__("time").sleep(0.02)
+            assert client is not None
+            frame = emit_packet(
+                sender[0],
+                src_handle=sender[3],
+                dst_handle=receiver.handle,
+                public_key=sender[2],
+                seq=1,
+                prev_hash=GENESIS,
+                payload=b"mutant",
+            )
+            blob = canonical_bytes(frame)
+            client.sendall(len(blob).to_bytes(4, "big") + blob)
+        finally:
+            if client is not None:
+                client.close()
+            thread.join(4)
+    assert held.get("rc") == 1
+    assert "peer is not the pinned sender" in held.get("out", "")
+
+
+def _assert_c05() -> None:
+    import socket
+
+    binds: list[object] = []
+
+    class Fake:
+        def bind(self, address) -> None:
+            binds.append(address)
+
+        def connect(self, address) -> None:
+            binds.append(address)
+
+        def close(self) -> None:
+            pass
+
+        def setsockopt(self, *_args) -> None:
+            pass
+
+        def settimeout(self, *_args) -> None:
+            pass
+
+    import qnsd.spine.carrier as carrier_mod
+
+    real_socket = carrier_mod.socket.socket
+    carrier_mod.socket.socket = lambda *_a, **_k: Fake()  # type: ignore[assignment]
+    try:
+        carrier = open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1")
+        for host in ("foo.az", "dns.google", "8.8.8.8"):
+            binds.clear()
+            carrier.host = host
+            try:
+                carrier.connect("127.0.0.1", 9)
+            except CarrierError as exc:
+                if host.endswith(".az"):
+                    assert exc.code == "CAP7-NO-OS-DNS"
+            except Exception as exc:
+                raise AssertionError(host) from exc
+            else:
+                raise AssertionError(host)
+            assert all(host not in str(item) for item in binds)
+    finally:
+        carrier_mod.socket.socket = real_socket
+
+
+def _assert_l05() -> None:
+    for host in ("2002::1", "2001:0::1", "::ffff:0.0.0.0"):
+        refused = resolve_l0_target(host)
+        assert refused["ok"] is False
+        assert refused["host"] == ""
+
+
+def _assert_l07() -> None:
+    refused = resolve_l0_target("garden.az.")
+    assert refused["code"] == "CAP7-NO-OS-DNS"
+    assert refused["public_index"] == "garden.aziel"
+
+
+def _assert_l10() -> None:
+    refused = resolve_l0_target("foo.az\x00")
+    assert refused["code"] == "NUL"
+    assert refused["ok"] is False
+
+
+def _assert_c07() -> None:
+    import socket
+
+    calls: list[int] = []
+    real = socket.getaddrinfo
+
+    def _wrapped(host, port, family=0, socktype=0, proto=0, flags=0):
+        calls.append(flags)
+        if not flags & socket.AI_NUMERICHOST:
+            raise AssertionError("libc lookup")
+        return real(host, port, family, socktype, proto, flags)
+
+    socket.getaddrinfo = _wrapped  # type: ignore[assignment]
+    try:
+        left = open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1")
+        right = open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1")
+        right.bind("127.0.0.1", 0)
+        port = right._server.getsockname()[1]
+
+        def _accept() -> None:
+            right.accept(timeout=2)
+
+        thread = __import__("threading").Thread(target=_accept)
+        thread.start()
+        left.connect("127.0.0.1", port)
+        thread.join(2)
+        left.close()
+        right.close()
+    finally:
+        socket.getaddrinfo = real
+    assert calls
+    assert all(flags & socket.AI_NUMERICHOST for flags in calls)
+
+
+def _assert_c08() -> None:
+    carrier = open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1")
+    assert carrier.readiness() != "READY"
+    blob = __import__("json").dumps(carrier.honesty())
+    assert "127.0.0.1" not in blob
+
+
+def _assert_f03() -> None:
+    result = accept_frame_bytes(empty_chain(), b"\x00{" , accept_options(expected_tip=GENESIS))
+    assert result["code"] == "NUL"
+    carrier = open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1")
+    try:
+        carrier.bind("127.0.0.1", 99999)
+    except CarrierError as exc:
+        assert exc.code == "CARRIER-OVERFLOW"
+        return
+    raise AssertionError("overflow escaped")
+
+
+def _assert_r01() -> None:
+    import tempfile
+    from pathlib import Path
+
+    from qnsd.spine.refusal import RefusalLog
+
+    private, _raw, public, _handle = key_from_seed(b"\x71" * 32)
+    with tempfile.TemporaryDirectory() as tmp:
+        log = RefusalLog(Path(tmp) / "refusals.jsonl", private, public)
+        sealed = log.seal(reason="no", code="NO", claimed_hash=GENESIS, claimed_signer="")
+        assert sealed.get("stored") is True
+        checked = log.verify_all()
+    assert checked["ok"] is True
+    assert checked["count"] == 1
+
+
+def _assert_r02() -> None:
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from qnsd.spine.refusal import RefusalLog
+
+    private, _raw, public, _handle = key_from_seed(b"\x72" * 32)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "refusals.jsonl"
+        log = RefusalLog(path, private, public)
+        log.seal(reason="no", code="NO", claimed_hash=GENESIS, claimed_signer="")
+        lines = path.read_text(encoding="utf-8").splitlines()
+        row = json.loads(lines[0])
+        row["sig"] = ("A" if not str(row["sig"]).startswith("A") else "B") + str(row["sig"])[1:]
+        lines[0] = json.dumps(row, sort_keys=True, separators=(",", ":"))
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        checked = log.verify_all()
+    assert checked["ok"] is False
+    assert checked["reason"] == "refusal signature does not verify"
+
+
+def _assert_replay() -> None:
+    import tempfile
+    from pathlib import Path
+
+    from qnsd.spine.session import Endpoint
+
+    sender, _receiver, _frame = _packet()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        node = Endpoint(root, open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1"))
+        aimed = emit_packet(
+            sender[0],
+            src_handle=sender[3],
+            dst_handle=node.handle,
+            public_key=sender[2],
+            seq=1,
+            prev_hash=GENESIS,
+            payload=b"mutant",
+        )
+        raw = canonical_bytes(aimed)
+        options = accept_options(expected_tip=GENESIS, payload=b"mutant")
+        first = node.ingest(raw, options, peer_handle=sender[3])
+        assert first["ok"] is True
+        restarted = Endpoint(root, open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1"))
+        again = restarted.ingest(raw, options, peer_handle=sender[3])
+    assert again["ok"] is False
+
+
+def _assert_explicit_tip() -> None:
+    import io
+    import tempfile
+    from contextlib import redirect_stdout
+    from pathlib import Path
+
+    from qnsd.spine.__main__ import main
+
+    with tempfile.TemporaryDirectory() as tmp:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = main(["--data-dir", str(Path(tmp)), "listen", "--bind", "127.0.0.1", "--port", "9"])
+    assert rc == 2
+    assert "EXPECTED-TIP-REQUIRED" in buf.getvalue()
+
+
 def _assert_held() -> None:
     row = open_carrier("satellite_relay").honesty()
     assert row["enabled"] is False and row["live"] is False and row["transmit"] is False
@@ -278,6 +604,20 @@ CASES = {
     "prev-hash": (_assert_prev, FRAME_FLAGS, "enforce_prev"),
     "payload-hash": (_assert_payload, FRAME_FLAGS, "enforce_payload"),
     "unverified-forward": (_assert_unverified_forward, BRIDGE_FLAGS, "enforce_verify_before_forward"),
+    "S01": (_assert_s01, SESSION_FLAGS, "enforce_local_handle"),
+    "S02": (_assert_s02, SESSION_FLAGS, "enforce_peer_handle"),
+    "S05": (_assert_s05, SESSION_FLAGS, "enforce_peer_card"),
+    "C05": (_assert_c05, CARRIER_FLAGS, "enforce_bind_l0"),
+    "L05": (_assert_l05, L0_FLAGS, "enforce_sidenet_allowlist"),
+    "L07": (_assert_l07, L0_FLAGS, "enforce_trailing_dot"),
+    "L10": (_assert_l10, L0_FLAGS, "enforce_nul"),
+    "C07": (_assert_c07, CARRIER_FLAGS, "enforce_numeric_host"),
+    "C08": (_assert_c08, CARRIER_FLAGS, "enforce_socket_ready"),
+    "F03": (_assert_f03, FRAME_FLAGS, "enforce_nul"),
+    "R01": (_assert_r01, REFUSAL_FLAGS, "enforce_stored_in_hash"),
+    "R02": (_assert_r02, REFUSAL_FLAGS, "enforce_refusal_sig"),
+    "replay": (_assert_replay, SESSION_FLAGS, "enforce_persist_chain"),
+    "explicit-tip": (_assert_explicit_tip, SESSION_FLAGS, "enforce_explicit_tip"),
 }
 
 

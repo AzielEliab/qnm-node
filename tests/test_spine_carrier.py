@@ -30,9 +30,25 @@ from qnsd.spine.l0 import resolve_l0_candidates, resolve_l0_target
 
 
 def test_only_lan_tcp_is_ready_and_only_in_rehearsal() -> None:
-    ready = open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1")
-    assert ready.readiness() == READY
-    assert ready.honesty()["live"] is False
+    idle = open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1")
+    assert idle.readiness() != READY
+    assert "127.0.0.1" not in __import__("json").dumps(idle.honesty())
+    assert "host" not in idle.honesty()
+    other = open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1")
+    other.bind("127.0.0.1", 0)
+    port = other._server.getsockname()[1]
+
+    def _accept() -> None:
+        other.accept(timeout=2)
+
+    thread = __import__("threading").Thread(target=_accept)
+    thread.start()
+    idle.connect("127.0.0.1", port)
+    thread.join(2)
+    assert idle.readiness() == READY
+    assert idle.honesty()["live"] is False
+    idle.close()
+    other.close()
     lan_addr = open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="192.168.1.5")
     assert lan_addr.readiness() != READY
     unproven = open_carrier("d2d_lan", scope="two-host", host="192.168.1.20")
@@ -51,7 +67,7 @@ def test_not_ready_and_receive_only_and_held() -> None:
         carrier = open_carrier(carrier_id, probe=lambda: False)
         with __import__("pytest").raises(CarrierError) as caught:
             carrier.send(b"{}")
-        assert caught.value.code == CARRIER_NOT_READY
+        assert caught.value.code == "QNM-RADIO-ABSENT"
     am = open_carrier("am", probe=lambda: False)
     with __import__("pytest").raises(CarrierError) as caught:
         am.send(b"{}")
@@ -246,7 +262,7 @@ def test_every_carrier_uses_the_same_verify_path() -> None:
     forwarded = bridge.relay(raw, src="d2d_wifi", dst="d2d_nfc", options=accept_options(expected_tip=GENESIS, payload=b"bridge"))
     assert forwarded["verified_before_forward"] is True
     assert forwarded["ok"] is False
-    assert forwarded["code"] == CARRIER_NOT_READY
+    assert forwarded["code"] == "QNM-RADIO-ABSENT"
     assert forwarded["frame_hash"]
     assert bridge.chain["tips"]["packets"] == {}
     assert forwarded["frame_hash"] not in bridge.seen
@@ -355,3 +371,240 @@ def test_seen_and_refusal_log_are_bounded(tmp_path: Path) -> None:
     full = bridge._commit_after_send(b"{}", "missing", {"ok": True, "frame_hash": "cd" * 32, "carrier_id": "d2d_lan"}, None)
     assert full["code"] == "BRIDGE-SEEN-FULL"
     assert len(bridge.seen) == 1
+    checked = log.verify_all()
+    assert checked["ok"] is True
+    assert checked["count"] == 2
+    lines = (tmp_path / "refusals.jsonl").read_text(encoding="utf-8").splitlines()
+    row = __import__("json").loads(lines[0])
+    row["sig"] = ("A" if not str(row["sig"]).startswith("A") else "B") + str(row["sig"])[1:]
+    lines[0] = __import__("json").dumps(row, sort_keys=True, separators=(",", ":"))
+    (tmp_path / "refusals.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    tampered = log.verify_all()
+    assert tampered["ok"] is False
+    assert tampered["reason"] == "refusal signature does not verify"
+
+
+def test_sidenet_allowlist_trailing_dot_and_nul() -> None:
+    for host in ("2002::1", "2001:0::1", "::ffff:0.0.0.0", "::ffff:10.1.0.8", "::ffff:8.8.8.8"):
+        refused = resolve_l0_target(host)
+        assert refused["ok"] is False
+        assert refused["host"] == ""
+    dotted = resolve_l0_target("garden.az.")
+    assert dotted["code"] == "CAP7-NO-OS-DNS"
+    assert dotted["public_index"] == "garden.aziel"
+    nul = resolve_l0_target("127.0.0.1\x00")
+    assert nul["code"] == "NUL"
+    assert nul["ok"] is False
+
+
+def test_bind_names_never_reach_the_socket(monkeypatch) -> None:
+    import socket
+
+    binds: list[object] = []
+
+    class Fake:
+        def __init__(self, *_args, **_kwargs) -> None:
+            pass
+
+        def bind(self, address) -> None:
+            binds.append(address)
+
+        def connect(self, address) -> None:
+            binds.append(("connect", address))
+
+        def close(self) -> None:
+            pass
+
+        def setsockopt(self, *_args) -> None:
+            pass
+
+        def settimeout(self, *_args) -> None:
+            pass
+
+        def getsockname(self):
+            return ("127.0.0.1", 0)
+
+        def getpeername(self):
+            return ("127.0.0.1", 1)
+
+    monkeypatch.setattr(socket, "socket", lambda *_args, **_kwargs: Fake())
+    monkeypatch.setattr("qnsd.spine.carrier.socket.socket", lambda *_args, **_kwargs: Fake())
+
+    def _no_dns(*_args, **_kwargs):
+        raise AssertionError("system dns")
+
+    monkeypatch.setattr(socket, "gethostbyname", _no_dns)
+    monkeypatch.setattr("qnsd.spine.carrier.socket.gethostbyname", _no_dns)
+    carrier = open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1")
+    for host, code in (("foo.az", "CAP7-NO-OS-DNS"), ("dns.google", "L0-TARGET-REFUSED"), ("8.8.8.8", "L0-TARGET-REFUSED")):
+        binds.clear()
+        carrier.host = host
+        try:
+            carrier.connect("127.0.0.1", 9)
+        except CarrierError as exc:
+            assert exc.code == code
+        else:
+            raise AssertionError(host)
+        assert all(host not in str(item) for item in binds)
+
+
+def test_ipv6_literal_does_not_call_libc_and_ports_are_coded() -> None:
+    import socket
+
+    calls: list[tuple] = []
+    real = socket.getaddrinfo
+
+    def _numeric(host, port, family=0, socktype=0, proto=0, flags=0):
+        calls.append((host, flags))
+        if not flags & socket.AI_NUMERICHOST:
+            raise AssertionError("libc lookup")
+        if ":" in str(host) or any(ch.isalpha() for ch in str(host)):
+            raise AssertionError(host)
+        return real(host, port, family, socktype, proto, flags)
+
+    carrier = open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1")
+    try:
+        carrier.connect("fe80::1", 9)
+    except CarrierError as exc:
+        assert exc.code == "AF-INET-LITERAL"
+    else:
+        raise AssertionError("ipv6 reached the socket")
+    assert calls == []
+    try:
+        carrier.bind("127.0.0.1", 99999)
+    except CarrierError as exc:
+        assert exc.code == "CARRIER-OVERFLOW"
+    else:
+        raise AssertionError("overflow escaped")
+    try:
+        carrier.bind("127.0.0.1", "nope")  # type: ignore[arg-type]
+    except CarrierError as exc:
+        assert exc.code == "CARRIER-TYPE"
+    else:
+        raise AssertionError("type error escaped")
+    _numeric("127.0.0.1", 0, socket.AF_INET, socket.SOCK_STREAM, 0, socket.AI_NUMERICHOST)
+
+
+def test_restart_refuses_a_replayed_frame(tmp_path: Path) -> None:
+    from qnsd.spine.session import Endpoint
+
+    sender = key_from_seed(b"\x51" * 32)
+    node = Endpoint(tmp_path, open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1"))
+    payload = b"replay"
+    frame = emit_packet(
+        sender[0],
+        src_handle=sender[3],
+        dst_handle=node.handle,
+        public_key=sender[2],
+        seq=1,
+        prev_hash=GENESIS,
+        payload=payload,
+    )
+    raw = canonical_bytes(frame)
+    options = {**accept_options(expected_tip=GENESIS, payload=payload), "peer_handle": sender[3]}
+    first = node.ingest(raw, options)
+    assert first["ok"] is True
+    restarted = Endpoint(tmp_path, open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1"))
+    again = restarted.ingest(raw, options)
+    assert again["ok"] is False
+    at_tip = restarted.ingest(raw, {**accept_options(expected_tip=first["frame_hash"], payload=payload), "peer_handle": sender[3]})
+    assert at_tip["ok"] is False
+    assert at_tip["reason"] == "sequence replay"
+    nxt = emit_packet(
+        sender[0],
+        src_handle=sender[3],
+        dst_handle=node.handle,
+        public_key=sender[2],
+        seq=2,
+        prev_hash=first["frame_hash"],
+        payload=payload,
+    )
+    followed = restarted.ingest(
+        canonical_bytes(nxt),
+        {**accept_options(expected_tip=first["frame_hash"], payload=payload), "peer_handle": sender[3]},
+    )
+    assert followed["ok"] is True
+
+
+def test_absent_hardware_is_a_refusal_and_full_seen_is_coded() -> None:
+    from qnsd.spine.frame import empty_chain
+
+    try:
+        open_carrier("d2d_nfc", probe=lambda: False).recv()
+    except CarrierError as exc:
+        assert exc.code == "QNM-RADIO-ABSENT"
+    else:
+        raise AssertionError("absent recv was accepted")
+    sender = key_from_seed(b"\x61" * 32)
+    receiver = key_from_seed(b"\x62" * 32)
+    frame = emit_packet(
+        sender[0],
+        src_handle=sender[3],
+        dst_handle=receiver[3],
+        public_key=sender[2],
+        seq=1,
+        prev_hash=GENESIS,
+        payload=b"cap",
+    )
+    bridge = Bridge(
+        {"d2d_lan": open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1")},
+        empty_chain(),
+        seen_max=0,
+    )
+    capped = bridge.relay(
+        canonical_bytes(frame),
+        src="d2d_lan",
+        dst="d2d_lan",
+        options=accept_options(expected_tip=GENESIS, payload=b"cap"),
+    )
+    assert capped["ok"] is False
+    assert capped["code"] == "BRIDGE-SEEN-FULL"
+
+
+def test_cli_send_bind_is_refused_before_a_socket(tmp_path: Path, monkeypatch) -> None:
+    import socket
+
+    from qnsd.spine.__main__ import main
+
+    created: list[object] = []
+    real = socket.socket
+
+    def _socket(*args, **kwargs):
+        created.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("qnsd.spine.carrier.socket.socket", _socket)
+    rc = main(
+        [
+            "--data-dir",
+            str(tmp_path),
+            "send",
+            "--bind",
+            "foo.az",
+            "--address",
+            "127.0.0.1:9",
+            "--card",
+            str(tmp_path / "missing.json"),
+            "--text",
+            "x",
+            "--expected-tip",
+            GENESIS,
+        ]
+    )
+    assert rc == 2
+    assert created == []
+    rc = main(
+        [
+            "--data-dir",
+            str(tmp_path),
+            "listen",
+            "--bind",
+            "127.0.0.1",
+            "--port",
+            "9",
+            "--expected-tip",
+            GENESIS,
+        ]
+    )
+    assert rc == 2
+    assert created == []

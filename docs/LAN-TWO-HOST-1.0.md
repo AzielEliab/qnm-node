@@ -19,10 +19,12 @@ point the nodes at the same data directory. Do not call a relay.
 
 This section is the operator procedure for spine frames. It is not a
 result. CI runs a same-host rehearsal on `127.0.0.1` with two ports.
-That rehearsal is the only place LAN TCP is labelled `READY`. It does
-not prove two machines. `live` stays false. `decryption_complete`
-stays false. `cross_host_proven` stays false until you run this and
-the receipts verify. Do not call that run LIVE.
+That rehearsal is the only place LAN TCP is labelled `READY`, and
+only after a loopback socket exists. A configured host string with
+no socket is not `READY`. It does not prove two machines. `live`
+stays false. `decryption_complete` stays false. `cross_host_proven`
+stays false until you run this and the receipts verify. Do not call
+that run LIVE.
 
 The contract pin is aznet `ec26b668a1e7c2fc47034864d4b0cd0b6d2e946c`
 (the hardening on PR 19). The carrier papers are aziel-runtime
@@ -73,9 +75,11 @@ A's address:
 sudo ufw allow from 192.168.1.10 to any port 8896 proto tcp
 ```
 
-Do not open the port to the world. Do not bind `0.0.0.0`. A hub
-hostname such as `aziel-runtime.vibelock.workers.dev`, and an ICANN
-name such as `example.com`, are refused before any connect.
+Do not open the port to the world. Do not bind `0.0.0.0`. `--bind`
+must be a literal sidenet IPv4 address. `foo.az`, `dns.google`, and
+`8.8.8.8` are refused before any socket call. A hub hostname such as
+`aziel-runtime.vibelock.workers.dev`, and an ICANN name such as
+`example.com`, are refused before any connect.
 
 ### Start
 
@@ -100,9 +104,16 @@ python scripts/spine_lan.py --data-dir "$HOME/qns-spine" send \
   --expected-tip 0000000000000000000000000000000000000000000000000000000000000000
 ```
 
-The first frame uses 64 zero hex as `prev_hash` and as `expected_tip`.
-A frame without `expected_tip`, or with a tip that is not B's current
-tip, is refused and B's tip stays where it was.
+`--expected-tip` is required on `listen` and on `send`. There is no
+default. The first frame uses 64 zero hex as `prev_hash` and as
+`expected_tip`, and you pass that value yourself. A frame without
+`expected_tip`, or with a tip that is not B's current tip, is refused
+and B's tip stays where it was. Omitting the flag exits with
+`EXPECTED-TIP-REQUIRED`.
+
+`listen` requires `--peer-card`. Without it the command exits with
+`PEER-CARD-REQUIRED` and does not accept a frame. The card is the
+only sender B will accept.
 
 ### Expected output
 
@@ -113,7 +124,7 @@ only the same-host rehearsal. Every line has `"live": false` and
 B's first line is the listen banner:
 
 ```json
-{"ok": true, "readiness": "UNPROVEN", "live": false, "decryption_complete": false, "bind": "192.168.1.20", "port": 8896}
+{"ok": true, "readiness": "UNPROVEN", "live": false, "decryption_complete": false, "bind": "192.168.1.20", "port": 8896, "accept_timeout": 30.0}
 ```
 
 After the frame, B prints one hash-linked step receipt. A prints one
@@ -166,18 +177,32 @@ hash-linked receipt per step, including refusals. A zero exit there
 is the rehearsal. It is still one machine.
 
 `listen` waits at most `--accept-timeout` seconds (default 30) for
-one peer. Pass `--peer-card` with A's public JSON so B accepts only
-that sender, and only a frame whose `dst_handle` is B. A numeric
-address such as `134744072` or `0x8080808` is the same address as
-`8.8.8.8` and is refused. `.az` is an internal Cap-7 mesh suffix.
-Azerbaijan holds that string as an ICANN ccTLD, so this node never
-sends a `.az` lookup to system DNS. The public index form is
-`.aziel`. Cap-7 is not ICANN.
+one peer. `--peer-card` is required. B accepts only that sender, and
+only a frame whose `dst_handle` is B. A numeric address such as
+`134744072` or `0x8080808` is the same address as `8.8.8.8` and is
+refused. `.az` is an internal Cap-7 mesh suffix, including a name
+with a trailing dot. Azerbaijan holds that string as an ICANN ccTLD,
+so this node never sends a `.az` lookup to system DNS. The public
+index form is `.aziel`. Cap-7 is not ICANN. 6to4 (`2002::/16`),
+Teredo (`2001:0::/32`), and IPv4-mapped addresses are not sidenet
+targets.
 
-The bridge remembers forwarded frame hashes only in this process.
-That replay set is volatile: a restart forgets it. It stops at 1024
-hashes and does not drop older ones. The refusal log stops at 1024
-records the same way.
+The accept chain is stored in the data directory and reloaded when
+the process starts again. A captured frame is refused after that
+restart. Pass the tip from the last receipt as `--expected-tip`. The
+zero tip is only for a chain that has not accepted a frame. The
+bridge forward-dedup set is separate. It lives in that process, stops
+at 1024 hashes, and does not drop older ones. A restart forgets which
+hashes were forwarded. The refusal log stops at 1024 records and
+answers `REFUSAL-LOG-FULL`. Each stored refusal line has an Ed25519
+signature over the body that was written. `verify_all` checks that
+signature and the hash link.
+
+The vendored copy under `vendor/aznet-contract` is the contract
+directory only. Its node tests expect the aznet repository layout
+(`node --test contract/test/*.test.mjs` from that repo, including
+`aznet.names`). They are not run from this checkout. The Python pin
+test checks the vendored bytes.
 
 ## Packet adapter on two machines
 

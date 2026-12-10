@@ -40,6 +40,8 @@ FLAGS = {
     "enforce_prev": True,
     "enforce_payload": True,
     "enforce_party": True,
+    "enforce_nul": True,
+    "enforce_clean_error": True,
 }
 
 PACKET_FIELDS = frozenset(
@@ -253,6 +255,24 @@ def accept_frame(chain: dict[str, Any], frame: Any, options: dict[str, Any] | No
     before = copy.deepcopy(chain)
     try:
         result = _accept_body(chain, frame, options)
+    except TimeoutError:
+        chain.clear()
+        chain.update(before)
+        if FLAGS["enforce_clean_error"]:
+            return refused("timed out", "TIMEOUT")
+        raise
+    except OverflowError:
+        chain.clear()
+        chain.update(before)
+        if FLAGS["enforce_clean_error"]:
+            return refused("overflow refused", "OVERFLOW")
+        raise
+    except TypeError:
+        chain.clear()
+        chain.update(before)
+        if FLAGS["enforce_clean_error"]:
+            return refused("type refused", "TYPE")
+        raise
     except Exception:
         chain.clear()
         chain.update(before)
@@ -348,6 +368,10 @@ def _accept_body(chain: dict[str, Any], frame: Any, options: dict[str, Any]) -> 
 
 
 def accept_frame_bytes(chain: dict[str, Any], text: str | bytes, options: dict[str, Any] | None = None) -> dict[str, Any]:
+    if isinstance(text, (bytes, bytearray)) and FLAGS["enforce_nul"] and b"\x00" in text:
+        return refused("embedded nul refused", "NUL")
+    if isinstance(text, str) and FLAGS["enforce_nul"] and "\x00" in text:
+        return refused("embedded nul refused", "NUL")
     if isinstance(text, bytes):
         try:
             raw = text.decode("utf-8")

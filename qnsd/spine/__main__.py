@@ -2,8 +2,19 @@
 
 Each host generates its own key in its data directory. The private
 seed is not printed. Readiness on this command is UNPROVEN: a
-same-host rehearsal is the only scope that is READY, and two
-machines are not that rehearsal.
+same-host rehearsal is the only scope that can become READY, and only
+after a loopback socket exists. Two machines are not that rehearsal.
+
+``--expected-tip`` is required. There is no zero-tip default. The
+accept chain is reloaded from the data directory, so a frame that was
+already accepted is refused after a restart. ``listen`` requires
+``--peer-card`` and accepts only that sender. ``--bind`` must be a
+literal sidenet IPv4. A name, including ``.az``, is refused before a
+socket call.
+
+The bridge forward-dedup set is not reloaded. A restart forgets which
+hashes that process had forwarded. The accept chain is the replay
+record.
 """
 
 from __future__ import annotations
@@ -14,9 +25,10 @@ import sys
 from pathlib import Path
 
 from qnsd.spine.carrier import open_carrier
-from qnsd.spine.codec import GENESIS, canonical_bytes
+from qnsd.spine.codec import GENESIS
 from qnsd.spine.frame import accept_options, emit_packet
 from qnsd.spine.l0 import resolve_l0_target
+from qnsd.spine.session import FLAGS as SESSION_FLAGS
 from qnsd.spine.session import Endpoint
 
 
@@ -29,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     listen = sub.add_parser("listen")
     listen.add_argument("--bind", required=True)
     listen.add_argument("--port", type=int, default=8896)
-    listen.add_argument("--expected-tip", default=GENESIS)
+    listen.add_argument("--expected-tip", default=None)
     listen.add_argument("--peer-card", default="", help="public card of the only accepted sender")
     listen.add_argument("--accept-timeout", type=float, default=30.0)
     send = sub.add_parser("send")
@@ -37,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     send.add_argument("--address", required=True, help="host:port of the peer")
     send.add_argument("--card", required=True, help="peer public card json")
     send.add_argument("--text", required=True)
-    send.add_argument("--expected-tip", default=GENESIS)
+    send.add_argument("--expected-tip", default=None)
     sub.add_parser("receipts")
     args = parser.parse_args(argv)
     root = Path(args.data_dir)
@@ -58,45 +70,74 @@ def main(argv: list[str] | None = None) -> int:
             if path.is_file():
                 sys.stdout.write(path.read_text(encoding="utf-8"))
         return 0
-    looked = resolve_l0_target(args.bind if args.cmd == "listen" else args.address.split(":", 1)[0])
-    if not looked["ok"]:
-        print(json.dumps(looked))
+    tip = _required_tip(args.expected_tip)
+    if tip is None:
+        print(json.dumps({"ok": False, "code": "EXPECTED-TIP-REQUIRED", "reason": "expected_tip is required", "live": False, "decryption_complete": False}))
         return 2
-    node = Endpoint(root, open_carrier("d2d_lan", scope="two-host", host=args.bind))
+    if args.cmd == "listen" and SESSION_FLAGS["enforce_peer_card"] and not args.peer_card:
+        print(json.dumps({"ok": False, "code": "PEER-CARD-REQUIRED", "reason": "listen refuses without a pinned sender", "live": False, "decryption_complete": False}))
+        return 2
+    bind_target = resolve_l0_target(args.bind)
+    if not bind_target["ok"]:
+        print(json.dumps(bind_target))
+        return 2
+    if args.cmd == "send":
+        address_host = args.address.rsplit(":", 1)[0]
+        address_target = resolve_l0_target(address_host)
+        if not address_target["ok"]:
+            print(json.dumps(address_target))
+            return 2
+    try:
+        node = Endpoint(root, open_carrier("d2d_lan", scope="two-host", host=args.bind))
+    except Exception as exc:
+        code = getattr(exc, "code", "L0-TARGET-REFUSED")
+        print(json.dumps({"ok": False, "code": code, "reason": str(exc), "live": False, "decryption_complete": False}))
+        return 2
     if node.carrier.readiness() == "READY":
         print(json.dumps({"ok": False, "reason": "two-host scope is not the rehearsal", "live": False}))
         return 2
     if args.cmd == "listen":
-        node.carrier.host = args.bind
-        node.carrier.bind(args.bind, args.port)
-        print(json.dumps({"ok": True, "readiness": node.carrier.readiness(), "live": False, "decryption_complete": False, "bind": args.bind, "port": args.port, "accept_timeout": args.accept_timeout}))
+        peer = _peer_handle(args.peer_card)
+        if SESSION_FLAGS["enforce_peer_card"] and not peer:
+            print(json.dumps({"ok": False, "code": "PEER-CARD-REQUIRED", "reason": "peer card has no handle", "live": False, "decryption_complete": False}))
+            return 2
+        node.peer_handle = peer
+        try:
+            node.carrier.bind(args.bind, args.port)
+        except Exception as exc:
+            refused = _carrier_refusal(exc)
+            print(json.dumps(refused))
+            node.carrier.close()
+            return 2
+        bound = node.carrier.host
+        print(json.dumps({"ok": True, "readiness": node.carrier.readiness(), "live": False, "decryption_complete": False, "bind": bound, "port": args.port, "accept_timeout": args.accept_timeout}))
         try:
             node.carrier.accept(timeout=args.accept_timeout)
         except Exception as exc:
-            code = getattr(exc, "code", "CARRIER-TIMEOUT")
-            print(json.dumps({"ok": False, "code": code, "reason": str(exc), "live": False, "decryption_complete": False}))
+            print(json.dumps(_carrier_refusal(exc)))
             node.carrier.close()
             return 1
-        peer = ""
-        if args.peer_card:
-            peer = str(json.loads(Path(args.peer_card).read_text(encoding="utf-8")).get("handle") or "")
         raw = node.recv_raw()
-        result = node.ingest(raw, accept_options(expected_tip=args.expected_tip), peer_handle=peer or None)
+        result = node.ingest(raw, accept_options(expected_tip=tip), peer_handle=peer or None)
         receipt = node.seal_step("listen", result)
         print(json.dumps(receipt, sort_keys=True))
         node.carrier.close()
         return 0 if result["ok"] else 1
     host, port_text = args.address.rsplit(":", 1)
     card = json.loads(Path(args.card).read_text(encoding="utf-8"))
-    node.carrier.host = args.bind
-    node.carrier.connect(host, int(port_text))
+    try:
+        node.carrier.connect(host, int(port_text))
+    except Exception as exc:
+        print(json.dumps(_carrier_refusal(exc)))
+        node.carrier.close()
+        return 2
     packet = emit_packet(
         node.private,
         src_handle=node.handle,
         dst_handle=str(card["handle"]),
         public_key=node.public_key,
         seq=1,
-        prev_hash=args.expected_tip,
+        prev_hash=tip,
         payload=args.text.encode("utf-8"),
     )
     node.send_frame(packet)
@@ -112,6 +153,34 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(receipt, sort_keys=True))
     node.carrier.close()
     return 0
+
+
+def _required_tip(value: str | None) -> str | None:
+    if value:
+        return value
+    if SESSION_FLAGS["enforce_explicit_tip"]:
+        return None
+    return GENESIS
+
+
+def _peer_handle(path: str) -> str:
+    if not SESSION_FLAGS["enforce_peer_card"] or not path:
+        return ""
+    card = json.loads(Path(path).read_text(encoding="utf-8"))
+    return str(card.get("handle") or "")
+
+
+def _carrier_refusal(exc: BaseException) -> dict[str, object]:
+    code = getattr(exc, "code", "")
+    if isinstance(exc, TimeoutError):
+        code = code or "CARRIER-TIMEOUT"
+    elif isinstance(exc, OverflowError):
+        code = code or "CARRIER-OVERFLOW"
+    elif isinstance(exc, TypeError):
+        code = code or "CARRIER-TYPE"
+    else:
+        code = code or "CARRIER-OS"
+    return {"ok": False, "code": code, "reason": str(exc), "live": False, "decryption_complete": False}
 
 
 if __name__ == "__main__":

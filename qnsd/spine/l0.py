@@ -17,7 +17,26 @@ from qnsd.spine.codec import AUTHOR
 FLAGS = {
     "enforce_hub": True,
     "enforce_icann": True,
+    "enforce_sidenet_allowlist": True,
+    "enforce_trailing_dot": True,
+    "enforce_nul": True,
 }
+
+# Literal ranges this node will connect to. ``ipaddress`` treats 6to4,
+# Teredo, IPv4-mapped addresses, and documentation ranges as private.
+# Those are not a sidenet.
+SIDENET_V4 = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("169.254.0.0/16"),
+)
+SIDENET_V6 = (
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fe80::/10"),
+    ipaddress.ip_network("fc00::/7"),
+)
 
 HUB_HOSTS = frozenset({"aziel-runtime.vibelock.workers.dev"})
 HUB_SUFFIXES = (".workers.dev",)
@@ -96,7 +115,7 @@ def canonical_ip(text: str) -> str | None:
         pass
     try:
         packed = socket.inet_aton(text)
-    except OSError:
+    except (OSError, ValueError):
         return None
     return str(ipaddress.IPv4Address(packed))
 
@@ -106,11 +125,12 @@ def _ip_sidenet(host: str) -> bool:
         parsed = ipaddress.ip_address(host)
     except ValueError:
         return False
-    if str(parsed) in ("0.0.0.0", "::"):
+    if parsed.is_unspecified or str(parsed) in ("0.0.0.0", "::"):
         return False
-    if parsed.is_loopback or parsed.is_private or parsed.is_link_local:
-        return True
-    return False
+    if not FLAGS["enforce_sidenet_allowlist"]:
+        return bool(parsed.is_loopback or parsed.is_private or parsed.is_link_local)
+    nets = SIDENET_V4 if parsed.version == 4 else SIDENET_V6
+    return any(parsed in net for net in nets)
 
 
 def _is_cap7_name(host: str) -> bool:
@@ -166,8 +186,17 @@ def _sidenet_name(host: str) -> bool:
 
 
 def resolve_l0_target(host: str, *, sidenet_available: bool = True) -> dict[str, Any]:
-    """Choose a connect target. Never a hub. Never an ICANN name."""
-    name = str(host or "").strip().lower()
+    """Choose a connect target. Never a hub. Never an ICANN name.
+
+    A ``.az`` name, including one with a trailing dot, is Cap-7. This
+    function does not call the operating system resolver.
+    """
+    raw = str(host or "")
+    if FLAGS["enforce_nul"] and "\x00" in raw:
+        return _closed("embedded nul refused", "NUL")
+    name = raw.strip().lower()
+    if FLAGS["enforce_trailing_dot"]:
+        name = name.rstrip(".")
     if not name or name in ("0.0.0.0", "::", ""):
         return _closed("l0 target refused")
     if FLAGS["enforce_hub"] and _is_hub(name):

@@ -3,15 +3,23 @@
 The carrier is given raw frame bytes and nothing else. Signature,
 ``prev_hash``, ``expected_tip``, the strict parser, and the snapshot
 run here.
+
+The accept chain (records and tips) is stored under the data
+directory and reloaded on the next process. A frame that was accepted
+is refused after a restart. The bridge forward-dedup set is separate
+and stays in that process only. A restart forgets which hashes the
+bridge already forwarded. ``listen`` requires a peer card. There is
+no default tip: the caller passes ``expected_tip``.
 """
 
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
-from qnsd.spine.carrier import REHEARSAL_SCOPE, Carrier, open_carrier
+from qnsd.spine.carrier import REHEARSAL_SCOPE, Carrier, open_carrier, require_literal_host
 from qnsd.spine.codec import (
     AUTHOR,
     GENESIS,
@@ -24,6 +32,14 @@ from qnsd.spine.codec import (
 from qnsd.spine.frame import accept_frame_bytes, empty_chain, frame_hash
 from qnsd.spine.refusal import RefusalLog
 
+FLAGS = {
+    "enforce_local_handle": True,
+    "enforce_peer_handle": True,
+    "enforce_peer_card": True,
+    "enforce_persist_chain": True,
+    "enforce_explicit_tip": True,
+}
+
 
 class Endpoint:
     def __init__(self, root: Path, carrier: Carrier, *, seed: bytes | None = None) -> None:
@@ -31,7 +47,15 @@ class Endpoint:
         self.root.mkdir(parents=True, exist_ok=True)
         self.carrier = carrier
         self.private, self.raw_key, self.public_key, self.handle = _load_or_create(self.root, seed)
-        self.chain = empty_chain()
+        if carrier.host:
+            carrier.host = require_literal_host(carrier.host)
+        self.chain_path = self.root / "spine" / "chain.json"
+        self.chain_error = ""
+        self.chain = _load_chain(self.chain_path) if FLAGS["enforce_persist_chain"] else empty_chain()
+        if self.chain is None:
+            self.chain = empty_chain()
+            self.chain_error = "CHAIN-UNREADABLE"
+        self.peer_handle = ""
         self.refusals = RefusalLog(self.root / "spine" / "refusals.jsonl", self.private, self.public_key)
         self.receipt_path = self.root / "spine" / "receipts.jsonl"
         self.receipt_path.parent.mkdir(parents=True, exist_ok=True)
@@ -69,12 +93,33 @@ class Endpoint:
         inbound: bool = True,
     ) -> dict[str, Any]:
         options = dict(options or {})
-        if inbound:
+        if self.chain_error:
+            return {
+                "ok": False,
+                "reason": "accept chain cannot be read",
+                "code": self.chain_error,
+                "decryption_complete": False,
+                "live": False,
+            }
+        if inbound and FLAGS["enforce_local_handle"]:
             options["local_handle"] = self.handle
+        if inbound and FLAGS["enforce_peer_handle"]:
             pinned = peer_handle or getattr(self, "peer_handle", None)
             if pinned:
                 options["peer_handle"] = pinned
         result = accept_frame_bytes(self.chain, raw, options)
+        if result.get("ok") and FLAGS["enforce_persist_chain"]:
+            try:
+                _store_chain(self.chain_path, self.chain)
+            except OSError:
+                self.chain = _load_chain(self.chain_path) or empty_chain()
+                result = {
+                    "ok": False,
+                    "reason": "accept chain was not stored",
+                    "code": "CHAIN-UNSTORED",
+                    "decryption_complete": False,
+                    "live": False,
+                }
         result["carrier_id"] = self.carrier.id
         result["verify_path"] = "spine.accept_frame_bytes"
         result["readiness"] = self.carrier.readiness()
@@ -155,6 +200,26 @@ def _load_or_create(root: Path, seed: bytes | None) -> tuple[Any, bytes, str, st
     }
     (root / "keys" / "public.json").write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8")
     return private, raw, public, handle
+
+
+def _load_chain(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return empty_chain()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeError, TypeError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("tips"), dict) or not isinstance(data.get("records"), dict):
+        return None
+    return data
+
+
+def _store_chain(path: Path, chain: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    blob = json.dumps(chain, sort_keys=True, separators=(",", ":"))
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(blob, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def open_endpoint(root: Path, carrier_id: str = "d2d_lan", *, scope: str = REHEARSAL_SCOPE, host: str = "127.0.0.1") -> Endpoint:
