@@ -310,6 +310,7 @@ class FedService:
             "handle": self.owner.handle,
             "key_id": self.owner.key_id,
             "seal": self.owner.seal_kind,
+            "custody_tier": self.owner.custody_tier,
             "relay_listen": self.relay_on,
             "direct_inbox": self.direct_on,
             "lan_discovery": self.lan_on,

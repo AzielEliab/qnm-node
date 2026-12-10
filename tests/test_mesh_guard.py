@@ -15,7 +15,7 @@ import pytest
 from qnm.boot import QNMRefuse
 from qnm.fedmesh.access import Actor
 from qnm.fedmesh.airlock import check_sha256sums
-from qnm.fedmesh.identity import open_keystore
+from qnm.fedmesh.identity import open_keystore, owner_unlock_secret
 from qnm.fedmesh.objects import RefLog
 from qnm.fedmesh.relay import http_json
 from qnm.fedmesh.secwire import local_statement
@@ -429,7 +429,7 @@ def test_cross_node_keystore_stays_closed(tmp_path: Path) -> None:
     left = Node(tmp_path / "left")
     right = Node(tmp_path / "right")
     left_seal = tmp_path / "left" / "data" / "identity"
-    right_pass = (tmp_path / "right" / "data" / "identity" / "unattended.seal").read_bytes()
+    right_pass = owner_unlock_secret(tmp_path / "right" / "data" / "identity")
     with pytest.raises(QNMRefuse) as exc:
         open_keystore(left_seal, right_pass)
     assert exc.value.code == "FED-PASSPHRASE"
