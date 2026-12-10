@@ -4,11 +4,14 @@ Receipts live on disk under data/chain/. ``rewrite`` and ``mutate``
 refuse. There is no rewrite key. No remote tip. This is not
 lattice_online and not mesh_complete.
 
-Load recomputes each record and refuses when a stored hash does not
-match that recomputation. The tip is the hash of the last record. A
-replaced file whose records recompute and whose tip matches the last
-record is loaded. This class does not keep a tip or a count outside
-the chain file, so that replacement is not detected here.
+Load recomputes each record, requires ``seq`` to be an int equal to
+its position, and requires each ``prev`` to be the previous record's
+hash. The first ``prev`` is 64 zeros. Load refuses when a stored hash
+does not match that recomputation. The tip is the hash of the last
+record. A replaced file whose records recompute and whose tip matches
+the last record is loaded. Truncation (tail deletion) is a disclosed
+limit: this class does not keep a tip or a count outside the chain
+file, so a shorter file that still recomputes is not detected here.
 """
 
 from __future__ import annotations
@@ -55,6 +58,32 @@ def _expected_hash(core: dict[str, Any]) -> str:
     return sha256_hex(_canonical(core))
 
 
+def _rows_from_file(raw: bytes) -> list[Any]:
+    """Split on ``\\n`` only. ``str.splitlines`` also splits on U+2028."""
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raise QNMRefuse("QNM-CHAIN-TIP", "chain file has a byte order mark")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise QNMRefuse("QNM-CHAIN-TIP", "chain file is not utf-8") from exc
+    if text.startswith("\ufeff"):
+        raise QNMRefuse("QNM-CHAIN-TIP", "chain file has a byte order mark")
+    if text and not text.endswith("\n"):
+        raise QNMRefuse("QNM-CHAIN-TIP", "truncated sequence record")
+    parts = text.split("\n")
+    if text:
+        parts = parts[:-1]
+    rows: list[Any] = []
+    for line in parts:
+        if not line.strip():
+            continue
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError as exc:
+            raise QNMRefuse("QNM-CHAIN-TIP", "chain record is not valid json") from exc
+    return rows
+
+
 @dataclass(frozen=True)
 class Link:
     seq: int
@@ -87,38 +116,60 @@ class Chain:
         return self._links[-1].hash if self._links else GENESIS_PREV
 
     def _load(self) -> None:
-        """Adopt the file only when each stored hash matches a recomputation.
+        """Adopt the file only after the link walk and the hash check.
 
         A failed load does not replace records already held in memory.
         A file whose every record recomputes, including a full replacement
-        of this file, is adopted. No tip or count is held outside the file.
+        of this file, is adopted. Truncation (tail deletion) is not
+        detected: no tip or count is held outside the file.
         """
-        rows: list[Any] = []
-        for line in self.path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            rows.append(json.loads(line))
+        rows = _rows_from_file(self.path.read_bytes())
         last = len(rows) - 1
         links: list[Link] = []
+        prev = GENESIS_PREV
         for index, row in enumerate(rows):
-            links.append(self._link_from_row(row, tip=index == last))
+            link = self._link_from_row(row, index=index, expected_prev=prev, tip=index == last)
+            links.append(link)
+            prev = link.hash
         self._links = links
 
-    def _link_from_row(self, row: Any, *, tip: bool) -> Link:
-        if not isinstance(row, dict) or not isinstance(row.get("body"), dict):
-            raise QNMRefuse("QNM-CHAIN-TIP", "chain record is incomplete")
+    def _link_from_row(self, row: Any, *, index: int, expected_prev: str, tip: bool) -> Link:
+        if not isinstance(row, dict):
+            raise QNMRefuse("QNM-CHAIN-TIP", "chain record is not an object")
+        try:
+            seq = row["seq"]
+            kind = row["kind"]
+            body = row["body"]
+            prev = row["prev"]
+            stored = row["hash"]
+            utc = row["utc"]
+        except KeyError as exc:
+            raise QNMRefuse("QNM-CHAIN-TIP", "chain record is missing a field") from exc
+        if not isinstance(body, dict):
+            raise QNMRefuse("QNM-CHAIN-TIP", "chain body is not an object")
+        if type(seq) is not int:
+            raise QNMRefuse("QNM-CHAIN-TIP", "chain seq is not an int")
+        if seq != index + 1:
+            raise QNMRefuse("QNM-CHAIN-TIP", "chain seq does not match its position")
+        if str(prev) != expected_prev:
+            detail = (
+                "chain prev is not genesis"
+                if index == 0
+                else "chain prev does not match the previous record"
+            )
+            raise QNMRefuse("QNM-CHAIN-TIP", detail)
         try:
             link = Link(
-                seq=int(row["seq"]),
-                kind=str(row["kind"]),
-                body=dict(row["body"]),
-                prev=str(row["prev"]),
-                hash=str(row["hash"]),
-                utc=str(row["utc"]),
+                seq=seq,
+                kind=str(kind),
+                body=dict(body),
+                prev=str(prev),
+                hash=str(stored),
+                utc=str(utc),
                 spec=str(row.get("spec", SPEC)),
                 author=str(row.get("author", AUTHOR)),
             )
-        except (KeyError, TypeError, ValueError) as exc:
+        except (TypeError, ValueError) as exc:
             raise QNMRefuse("QNM-CHAIN-TIP", "chain record is incomplete") from exc
         expected = _expected_hash(
             _core(
