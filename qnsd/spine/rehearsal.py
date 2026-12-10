@@ -97,10 +97,18 @@ def run_rehearsal(out: TextIO | None = None) -> list[dict[str, Any]]:
             prev_hash=GENESIS,
             payload=payload,
         )
-        sender.ingest(canonical_bytes(packet), accept_options(expected_tip=GENESIS, payload=payload))
+        sender.ingest(
+            canonical_bytes(packet),
+            accept_options(expected_tip=GENESIS, payload=payload),
+            inbound=False,
+        )
         sender.send_frame(packet)
         raw = receiver.recv_raw()
-        accepted = receiver.ingest(raw, accept_options(expected_tip=GENESIS, payload=payload))
+        accepted = receiver.ingest(
+            raw,
+            accept_options(expected_tip=GENESIS, payload=payload),
+            peer_handle=sender.handle,
+        )
         digest = str(accepted.get("frame_hash") or "")
         ack = emit_ack(
             receiver.private,
@@ -115,7 +123,7 @@ def run_rehearsal(out: TextIO | None = None) -> list[dict[str, Any]]:
         )
         receiver.send_frame(ack)
         ack_raw = sender.recv_raw()
-        ack_ok = sender.ingest(ack_raw, accept_options(expected_tip=GENESIS))
+        ack_ok = sender.ingest(ack_raw, accept_options(expected_tip=GENESIS), peer_handle=receiver.handle)
         emit("packet", accepted)
         emit("ack-bound", ack_ok)
 

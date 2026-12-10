@@ -3,6 +3,10 @@
 Each record carries an Ed25519 signature over its canonical body, and
 ``prev_hash`` is the previous record hash. That is a tamper-evident
 link. It is not a claim that the log cannot be copied.
+
+The log stops at ``MAX_REFUSALS`` records. It does not drop earlier
+lines. Replay state for forwarding lives in the bridge process and is
+volatile: a restart forgets which frame hashes were forwarded.
 """
 
 from __future__ import annotations
@@ -15,9 +19,19 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from qnsd.spine.codec import AUTHOR, GENESIS, WIRE, canonical_bytes, sha256_hex, sign_body, verify_signature
 
+MAX_REFUSALS = 1024
+
 
 class RefusalLog:
-    def __init__(self, path: Path, private: Ed25519PrivateKey, public_key: str) -> None:
+    def __init__(
+        self,
+        path: Path,
+        private: Ed25519PrivateKey,
+        public_key: str,
+        *,
+        max_records: int = MAX_REFUSALS,
+    ) -> None:
+        self.max_records = max_records
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if not self.path.is_file():
@@ -35,7 +49,22 @@ class RefusalLog:
             prev = str(row.get("record_hash") or prev)
         return prev
 
+    def _count(self) -> int:
+        return sum(1 for line in self.path.read_text(encoding="utf-8").splitlines() if line.strip())
+
     def seal(self, *, reason: str, code: str, claimed_hash: str, claimed_signer: str) -> dict[str, Any]:
+        if self._count() >= self.max_records:
+            return {
+                "ok": False,
+                "stored": False,
+                "bounded": True,
+                "reason": "refusal log is full",
+                "code": "REFUSAL-LOG-FULL",
+                "prev_hash": self.prev,
+                "decryption_complete": False,
+                "live": False,
+                "author": AUTHOR,
+            }
         body = {
             "v": WIRE,
             "kind": "refusal",
@@ -52,6 +81,7 @@ class RefusalLog:
         signed = sign_body(self.private, body)
         record_hash = sha256_hex(canonical_bytes(body))
         signed["record_hash"] = record_hash
+        signed["stored"] = True
         signed["decryption_complete"] = False
         signed["live"] = False
         with self.path.open("a", encoding="utf-8") as handle:

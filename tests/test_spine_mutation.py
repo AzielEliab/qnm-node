@@ -11,6 +11,7 @@ from qnsd.spine.carrier import CarrierError, open_carrier
 from qnsd.spine.codec import GENESIS, canonical_bytes, key_from_seed
 from qnsd.spine.frame import FLAGS as FRAME_FLAGS
 from qnsd.spine.frame import accept_frame, accept_frame_bytes, accept_options, emit_ack, emit_packet, empty_chain
+from qnsd.spine.bridge import FLAGS as BRIDGE_FLAGS
 from qnsd.spine.l0 import FLAGS as L0_FLAGS
 from qnsd.spine.l0 import resolve_l0_target
 from qnsd.spine.snapshot import FLAGS as SNAP_FLAGS
@@ -143,7 +144,9 @@ def _assert_proxy() -> None:
 
 
 def _assert_hub() -> None:
-    assert resolve_l0_target("hub.aziel")["ok"] is False
+    result = resolve_l0_target("hub")
+    assert result.get("ok") is False
+    assert result.get("reason") == "hub hostname refused as an l0 target"
 
 
 def _assert_icann() -> None:
@@ -168,6 +171,75 @@ def _assert_receive_only() -> None:
         assert exc.code == "RECEIVE-ONLY"
         return
     raise AssertionError("send was accepted")
+
+
+def _assert_signature() -> None:
+    _sender, _receiver, frame = _packet()
+    frame = dict(frame)
+    frame["sig"] = ("A" if frame["sig"][:1] != "A" else "B") + frame["sig"][1:]
+    result = accept_frame_bytes(empty_chain(), canonical_bytes(frame), accept_options(expected_tip=GENESIS, payload=b"mutant"))
+    assert result.get("reason") == "signature does not verify"
+
+
+def _assert_handle() -> None:
+    sender, receiver, _frame = _packet()
+    other = key_from_seed(b"\x24" * 32)
+    mismatched = emit_packet(
+        sender[0],
+        src_handle=other[3],
+        dst_handle=receiver[3],
+        public_key=sender[2],
+        seq=1,
+        prev_hash=GENESIS,
+        payload=b"mutant",
+    )
+    result = accept_frame_bytes(empty_chain(), canonical_bytes(mismatched), accept_options(expected_tip=GENESIS, payload=b"mutant"))
+    assert result.get("reason") == "handle does not match the public key"
+
+
+def _assert_prev() -> None:
+    sender, receiver, _frame = _packet()
+    wrong = emit_packet(
+        sender[0],
+        src_handle=sender[3],
+        dst_handle=receiver[3],
+        public_key=sender[2],
+        seq=1,
+        prev_hash="ab" * 32,
+        payload=b"mutant",
+    )
+    result = accept_frame_bytes(empty_chain(), canonical_bytes(wrong), accept_options(expected_tip=GENESIS, payload=b"mutant"))
+    assert result.get("reason") == "prev_hash does not match the previous frame"
+
+
+def _assert_payload() -> None:
+    _sender, _receiver, frame = _packet()
+    result = accept_frame_bytes(empty_chain(), canonical_bytes(frame), accept_options(expected_tip=GENESIS, payload=b"other-bytes"))
+    assert result.get("reason") == "payload does not match payload_hash"
+
+
+def _assert_unverified_forward() -> None:
+    from qnsd.spine.bridge import FLAGS as BRIDGE_FLAGS
+    from qnsd.spine.bridge import Bridge
+
+    sender, receiver, frame = _packet()
+    frame = dict(frame)
+    frame["sig"] = ("A" if frame["sig"][:1] != "A" else "B") + frame["sig"][1:]
+
+    class Sink:
+        def __init__(self) -> None:
+            self.n = 0
+
+        def sendall(self, data: bytes) -> None:
+            self.n += 1
+
+    lan = open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1")
+    lan._sock = Sink()  # type: ignore[assignment]
+    bridge = Bridge({"d2d_wifi": open_carrier("d2d_wifi", probe=lambda: False), "d2d_lan": lan}, empty_chain())
+    result = bridge.relay(canonical_bytes(frame), src="d2d_wifi", dst="d2d_lan", options=accept_options(expected_tip=GENESIS, payload=b"mutant"))
+    assert result.get("ok") is False
+    assert lan._sock.n == 0
+    assert BRIDGE_FLAGS["enforce_verify_before_forward"] is True
 
 
 def _assert_held() -> None:
@@ -201,6 +273,11 @@ CASES = {
     "not-ready": (_assert_not_ready, CARRIER_FLAGS, "enforce_not_ready"),
     "receive-only": (_assert_receive_only, CARRIER_FLAGS, "enforce_receive_only"),
     "held": (_assert_held, CARRIER_FLAGS, "enforce_held"),
+    "signature": (_assert_signature, FRAME_FLAGS, "enforce_signature"),
+    "handle-binding": (_assert_handle, FRAME_FLAGS, "enforce_handle"),
+    "prev-hash": (_assert_prev, FRAME_FLAGS, "enforce_prev"),
+    "payload-hash": (_assert_payload, FRAME_FLAGS, "enforce_payload"),
+    "unverified-forward": (_assert_unverified_forward, BRIDGE_FLAGS, "enforce_verify_before_forward"),
 }
 
 
@@ -231,8 +308,11 @@ def test_mutation_kills_every_refusal_guard(capsys) -> None:
                 survived.append(name)
         finally:
             flags[flag] = previous
-    print("MUTATION killed=" + ",".join(killed))
-    print("MUTATION survived=" + ",".join(survived))
+    import sys
+
+    report = "MUTATION killed=" + ",".join(killed) + "\nMUTATION survived=" + ",".join(survived) + "\n"
+    sys.stderr.write(report)
+    print(report)
     captured = capsys.readouterr()
     assert "MUTATION survived=" in captured.out
     assert survived == []

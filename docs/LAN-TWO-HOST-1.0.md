@@ -84,6 +84,8 @@ On B (`192.168.1.20`):
 ```bash
 python scripts/spine_lan.py --data-dir "$HOME/qns-spine" listen \
   --bind 192.168.1.20 --port 8896 \
+  --peer-card /path/to/a-public.json \
+  --accept-timeout 30 \
   --expected-tip 0000000000000000000000000000000000000000000000000000000000000000
 ```
 
@@ -162,6 +164,18 @@ the listen receipt, or a connect to a hub or an ICANN name.
 The same-host command `python scripts/spine_rehearsal.py` prints one
 hash-linked receipt per step, including refusals. A zero exit there
 is the rehearsal. It is still one machine.
+
+`listen` waits at most `--accept-timeout` seconds (default 30) for
+one peer. Pass `--peer-card` with A's public JSON so B accepts only
+that sender, and only a frame whose `dst_handle` is B. A numeric
+address such as `134744072` or `0x8080808` is the same address as
+`8.8.8.8` and is refused. A `.az` name is an ICANN ccTLD. A `.aziel`
+name is Cap-7 and is not looked up in OS DNS.
+
+The bridge remembers forwarded frame hashes only in this process.
+That replay set is volatile: a restart forgets it. It stops at 1024
+hashes and does not drop older ones. The refusal log stops at 1024
+records the same way.
 
 ## Packet adapter on two machines
 

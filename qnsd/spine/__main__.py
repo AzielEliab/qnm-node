@@ -30,6 +30,8 @@ def main(argv: list[str] | None = None) -> int:
     listen.add_argument("--bind", required=True)
     listen.add_argument("--port", type=int, default=8896)
     listen.add_argument("--expected-tip", default=GENESIS)
+    listen.add_argument("--peer-card", default="", help="public card of the only accepted sender")
+    listen.add_argument("--accept-timeout", type=float, default=30.0)
     send = sub.add_parser("send")
     send.add_argument("--bind", required=True)
     send.add_argument("--address", required=True, help="host:port of the peer")
@@ -67,10 +69,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "listen":
         node.carrier.host = args.bind
         node.carrier.bind(args.bind, args.port)
-        print(json.dumps({"ok": True, "readiness": node.carrier.readiness(), "live": False, "decryption_complete": False, "bind": args.bind, "port": args.port}))
-        node.carrier.accept()
+        print(json.dumps({"ok": True, "readiness": node.carrier.readiness(), "live": False, "decryption_complete": False, "bind": args.bind, "port": args.port, "accept_timeout": args.accept_timeout}))
+        try:
+            node.carrier.accept(timeout=args.accept_timeout)
+        except Exception as exc:
+            code = getattr(exc, "code", "CARRIER-TIMEOUT")
+            print(json.dumps({"ok": False, "code": code, "reason": str(exc), "live": False, "decryption_complete": False}))
+            node.carrier.close()
+            return 1
+        peer = ""
+        if args.peer_card:
+            peer = str(json.loads(Path(args.peer_card).read_text(encoding="utf-8")).get("handle") or "")
         raw = node.recv_raw()
-        result = node.ingest(raw, accept_options(expected_tip=args.expected_tip))
+        result = node.ingest(raw, accept_options(expected_tip=args.expected_tip), peer_handle=peer or None)
         receipt = node.seal_step("listen", result)
         print(json.dumps(receipt, sort_keys=True))
         node.carrier.close()

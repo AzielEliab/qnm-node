@@ -9,6 +9,7 @@ LIVE. ``icann`` and ``cap7-egress`` stay ``AZP-BEARER-REFUSE``.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import os
 import socket
 from dataclasses import dataclass, field
@@ -138,8 +139,40 @@ def _dev_present(patterns: tuple[str, ...]) -> bool:
     return False
 
 
-def probe_serial() -> bool:
-    return _dev_present(("ttyUSB*", "ttyACM*", "ttyS*", "ttyAMA*"))
+def _port_is_real(text: str) -> bool:
+    token = text.strip().lower()
+    return token not in ("", "0", "0x0")
+
+
+def uart_device_is_real(name: str, *, dev: Path = Path("/dev"), sysfs: Path = Path("/sys")) -> bool:
+    """USB-serial counts. A ttyS node with I/O port 0 is a phantom."""
+    node = dev / name
+    if not node.exists():
+        return False
+    if name.startswith(("ttyUSB", "ttyACM")):
+        return True
+    if not name.startswith(("ttyS", "ttyAMA")):
+        return False
+    for relative in ("device/port", "port", "device/iomem_base"):
+        probe = sysfs / "class" / "tty" / name / relative
+        if not probe.is_file():
+            continue
+        try:
+            if _port_is_real(probe.read_text(encoding="utf-8")):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def probe_serial(dev: Path = Path("/dev"), sysfs: Path = Path("/sys")) -> bool:
+    if not dev.is_dir():
+        return False
+    for pattern in ("ttyUSB*", "ttyACM*", "ttyS*", "ttyAMA*"):
+        for node in dev.glob(pattern):
+            if uart_device_is_real(node.name, dev=dev, sysfs=sysfs):
+                return True
+    return False
 
 
 def probe_sd_card() -> bool:
@@ -244,13 +277,32 @@ class Carrier:
     _sock: socket.socket | None = field(default=None, repr=False)
     _server: socket.socket | None = field(default=None, repr=False)
     _buf: bytearray = field(default_factory=bytearray, repr=False)
+    _peer_host: str = ""
+
+    def _loopback(self, host: str) -> bool:
+        try:
+            return ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return False
 
     def readiness(self) -> str:
-        if self.id == "d2d_lan" and self.implemented:
-            if self.scope == REHEARSAL_SCOPE:
-                return READY
+        if not (self.id == "d2d_lan" and self.implemented):
+            return NOT_READY
+        if self.scope != REHEARSAL_SCOPE:
             return UNPROVEN
-        return NOT_READY
+        local = self.host
+        peer = self._peer_host
+        if self._sock is not None and hasattr(self._sock, "getsockname"):
+            try:
+                local = self._sock.getsockname()[0]
+                peer = self._sock.getpeername()[0]
+            except OSError:
+                return UNPROVEN
+        if not self._loopback(local):
+            return UNPROVEN
+        if peer and not self._loopback(peer):
+            return UNPROVEN
+        return READY
 
     def honesty(self) -> dict[str, Any]:
         present = bool(self.probe()) if self.probe else False
@@ -342,12 +394,22 @@ class Carrier:
         self._server = sock
         self.host = host
 
-    def accept(self) -> None:
+    def accept(self, timeout: float = 30.0) -> None:
         if self._server is None:
             raise CarrierError("CARRIER-BIND", "listener is not bound")
-        conn, _addr = self._server.accept()
+        self._server.settimeout(timeout)
+        try:
+            conn, addr = self._server.accept()
+        except socket.timeout as exc:
+            raise CarrierError("CARRIER-TIMEOUT", "accept timed out") from exc
+        peer = str(addr[0])
+        looked = resolve_l0_target(peer, sidenet_available=True)
+        if not looked["ok"]:
+            conn.close()
+            raise CarrierError(str(looked["code"] or "L0-TARGET-REFUSED"), str(looked["reason"]))
         conn.settimeout(5)
         self._sock = conn
+        self._peer_host = peer
 
     def connect(self, host: str, port: int, *, source_port: int = 0) -> None:
         target = resolve_l0_target(host, sidenet_available=True)
@@ -359,6 +421,10 @@ class Carrier:
         sock.settimeout(5)
         sock.connect((host, port))
         self._sock = sock
+        try:
+            self._peer_host = str(sock.getpeername()[0])
+        except OSError:
+            self._peer_host = host
 
     def close(self) -> None:
         for sock in (self._sock, self._server):

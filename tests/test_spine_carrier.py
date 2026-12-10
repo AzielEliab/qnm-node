@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import qnm  # noqa: F401
 
 from qnsd.spine.bridge import Bridge
@@ -17,6 +19,7 @@ from qnsd.spine.carrier import (
     join_chunks,
     negotiate_bearer,
     open_carrier,
+    probe_serial,
     registry_ids,
     serial_frame,
     serial_unframe,
@@ -30,6 +33,8 @@ def test_only_lan_tcp_is_ready_and_only_in_rehearsal() -> None:
     ready = open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1")
     assert ready.readiness() == READY
     assert ready.honesty()["live"] is False
+    lan_addr = open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="192.168.1.5")
+    assert lan_addr.readiness() != READY
     unproven = open_carrier("d2d_lan", scope="two-host", host="192.168.1.20")
     assert unproven.readiness() != READY
     for carrier_id in registry_ids():
@@ -80,6 +85,48 @@ def test_hardware_arms_and_absence_refuses() -> None:
     usb = open_carrier("usb_file_drop", probe=lambda: True).honesty()
     assert sd["framing"] == usb["framing"] == "file-drop"
     assert set(file_drop_ids()) == {"usb_file_drop", "sd_card"}
+
+
+def test_l0_refuses_numeric_aliases_and_cap7_names() -> None:
+    for host in ("134744072", "0x8080808", "8.8.8.8", "010.010.010.010"):
+        refused = resolve_l0_target(host)
+        assert refused["ok"] is False
+        assert refused["host"] == ""
+    az = resolve_l0_target("garden.az")
+    assert az["ok"] is False
+    assert az["host"] == ""
+    assert az["reason"] == "icann name refused as an l0 target"
+    cap7 = resolve_l0_target("garden.aziel")
+    assert cap7["ok"] is False
+    assert cap7["code"] == "CAP7-NO-OS-DNS"
+    assert cap7["host"] == ""
+    source = Path(__file__).resolve().parents[1].joinpath("qnsd/spine/l0.py").read_text(encoding="utf-8")
+    assert "getaddrinfo" not in source
+    assert "gethostbyname" not in source
+    assert resolve_l0_target("10.1.0.8")["host"] == "10.1.0.8"
+
+
+def test_accept_times_out_and_serial_ignores_phantom_uart(tmp_path: Path) -> None:
+    carrier = open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1")
+    carrier.bind("127.0.0.1", 0)
+    try:
+        carrier.accept(timeout=0.05)
+    except CarrierError as exc:
+        assert exc.code == "CARRIER-TIMEOUT"
+    else:
+        raise AssertionError("accept waited without a peer")
+    finally:
+        carrier.close()
+    dev = tmp_path / "dev"
+    sysfs = tmp_path / "sys"
+    phantom = sysfs / "class" / "tty" / "ttyS0" / "device"
+    phantom.mkdir(parents=True)
+    dev.mkdir()
+    (dev / "ttyS0").write_text("", encoding="utf-8")
+    (phantom / "port").write_text("0\n", encoding="utf-8")
+    assert probe_serial(dev, sysfs) is False
+    (dev / "ttyUSB0").write_text("", encoding="utf-8")
+    assert probe_serial(dev, sysfs) is True
 
 
 def test_l0_refuses_hub_and_icann() -> None:
@@ -167,10 +214,17 @@ def test_every_carrier_uses_the_same_verify_path() -> None:
     assert forwarded["ok"] is False
     assert forwarded["code"] == CARRIER_NOT_READY
     assert forwarded["frame_hash"]
-    again = bridge.relay(raw, src="d2d_wifi", dst="d2d_lan", options=accept_options(expected_tip=forwarded["frame_hash"], payload=b"bridge"))
+    assert bridge.chain["tips"]["packets"] == {}
+    assert forwarded["frame_hash"] not in bridge.seen
+    retried = bridge.relay(raw, src="d2d_wifi", dst="d2d_lan", options=accept_options(expected_tip=GENESIS, payload=b"bridge"))
+    assert retried["forwarded"] is True
+    assert retried["deduped"] is False
+    assert sink.chunks
+    before = len(sink.chunks)
+    again = bridge.relay(raw, src="d2d_wifi", dst="d2d_lan", options=accept_options(expected_tip=retried["frame_hash"], payload=b"bridge"))
     assert again["deduped"] is True
     assert again["forwarded"] is False
-    assert sink.chunks == []
+    assert len(sink.chunks) == before
     from qnsd.spine.frame import emit_ack
 
     ack = emit_ack(
@@ -193,8 +247,10 @@ def test_every_carrier_uses_the_same_verify_path() -> None:
     assert returned["forwarded"] is True
     assert returned["verify_path"] == "spine.accept_frame_bytes"
     assert sink.chunks
+    from qnsd.spine.frame import accept_frame_bytes
+
     blocked_bridge = Bridge(carriers, empty_chain())
-    blocked_bridge.relay(raw, src="d2d_wifi", dst="d2d_nfc", options=accept_options(expected_tip=GENESIS, payload=b"bridge"))
+    assert accept_frame_bytes(blocked_bridge.chain, raw, accept_options(expected_tip=GENESIS, payload=b"bridge"))["ok"] is True
     blocked = blocked_bridge.return_ack(
         canonical_bytes(ack),
         ingress="fm",
@@ -203,3 +259,65 @@ def test_every_carrier_uses_the_same_verify_path() -> None:
     )
     assert blocked["forwarded"] is False
     assert blocked["code"] == RECEIVE_ONLY
+    assert "acks" not in blocked_bridge.chain["tips"] or blocked_bridge.chain["tips"]["acks"] == {}
+
+
+def test_bridge_does_not_forward_an_unverified_frame() -> None:
+    sender = key_from_seed(b"\x31" * 32)
+    receiver = key_from_seed(b"\x32" * 32)
+    frame = emit_packet(
+        sender[0],
+        src_handle=sender[3],
+        dst_handle=receiver[3],
+        public_key=sender[2],
+        seq=1,
+        prev_hash=GENESIS,
+        payload=b"unverified",
+    )
+    frame["sig"] = ("A" if frame["sig"][:1] != "A" else "B") + frame["sig"][1:]
+    from qnsd.spine.frame import empty_chain
+
+    class Sink:
+        def __init__(self) -> None:
+            self.chunks: list[bytes] = []
+
+        def sendall(self, data: bytes) -> None:
+            self.chunks.append(data)
+
+    lan = open_carrier("d2d_lan", scope=REHEARSAL_SCOPE, host="127.0.0.1")
+    lan._sock = Sink()  # type: ignore[assignment]
+    bridge = Bridge({"d2d_wifi": open_carrier("d2d_wifi", probe=lambda: False), "d2d_lan": lan}, empty_chain())
+    result = bridge.relay(
+        canonical_bytes(frame),
+        src="d2d_wifi",
+        dst="d2d_lan",
+        options=accept_options(expected_tip=GENESIS, payload=b"unverified"),
+    )
+    assert result["ok"] is False
+    assert result["reason"] == "signature does not verify"
+    assert result.get("forwarded") is False
+    assert lan._sock.chunks == []
+    assert bridge.chain["tips"]["packets"] == {}
+    assert bridge.seen == set()
+
+
+def test_seen_and_refusal_log_are_bounded(tmp_path: Path) -> None:
+    from qnsd.spine.codec import key_from_seed as make_key
+    from qnsd.spine.frame import empty_chain
+    from qnsd.spine.refusal import RefusalLog
+
+    private, _raw, public, _handle = make_key(b"\x41" * 32)
+    log = RefusalLog(tmp_path / "refusals.jsonl", private, public, max_records=2)
+    first = log.seal(reason="one", code="A", claimed_hash=GENESIS, claimed_signer="")
+    second = log.seal(reason="two", code="B", claimed_hash=GENESIS, claimed_signer="")
+    third = log.seal(reason="three", code="C", claimed_hash=GENESIS, claimed_signer="")
+    assert first.get("stored") is True
+    assert second.get("stored") is True
+    assert third["stored"] is False
+    assert third["code"] == "REFUSAL-LOG-FULL"
+    assert sum(1 for line in (tmp_path / "refusals.jsonl").read_text(encoding="utf-8").splitlines() if line) == 2
+    bridge = Bridge({}, empty_chain(), seen_max=1)
+    bridge.seen.add("ab" * 32)
+    full = bridge._commit_after_send(b"{}", "missing", {"ok": True, "frame_hash": "cd" * 32, "carrier_id": "d2d_lan"}, None)
+    assert full["code"] == "BRIDGE-SEEN-FULL"
+    assert len(bridge.seen) == 1

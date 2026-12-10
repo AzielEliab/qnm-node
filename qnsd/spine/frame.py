@@ -36,6 +36,10 @@ FLAGS = {
     "enforce_ack_packet": True,
     "enforce_fields": True,
     "enforce_signature": True,
+    "enforce_handle": True,
+    "enforce_prev": True,
+    "enforce_payload": True,
+    "enforce_party": True,
 }
 
 PACKET_FIELDS = frozenset(
@@ -164,7 +168,7 @@ def _verify_body(frame: dict[str, Any], options: dict[str, Any]) -> dict[str, An
     if raw is None or len(raw) != 32:
         return refused("public key must be 32 bytes")
     derived = handle_from_raw(raw)
-    if derived is None or derived != _signer(frame) or not HANDLE.match(derived):
+    if FLAGS["enforce_handle"] and (derived is None or derived != _signer(frame) or not HANDLE.match(str(derived or ""))):
         return refused("handle does not match the public key")
     if frame["kind"] != "receipt" and frame.get("src_handle") == frame.get("dst_handle"):
         return refused("source and destination are the same handle")
@@ -183,7 +187,7 @@ def _verify_body(frame: dict[str, Any], options: dict[str, Any]) -> dict[str, An
         return refused("canonical bytes do not round-trip")
     if FLAGS["enforce_signature"] and not verify_signature(str(frame["public_key"]), body, str(frame["sig"])):
         return refused("signature does not verify")
-    if "payload" in options:
+    if FLAGS["enforce_payload"] and "payload" in options:
         digest = sha256_hex(options["payload"])
         if digest != frame.get("payload_hash"):
             return refused("payload does not match payload_hash")
@@ -214,7 +218,25 @@ def _gate(options: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def _party(frame: dict[str, Any], options: dict[str, Any]) -> dict[str, Any] | None:
+    if not FLAGS["enforce_party"]:
+        return None
+    local = options.get("local_handle")
+    peer = options.get("peer_handle")
+    if frame.get("kind") == "receipt":
+        if local and frame.get("handle") != local:
+            return refused("destination is not this node")
+        return None
+    if local and frame.get("dst_handle") != local:
+        return refused("destination is not this node")
+    if peer and frame.get("src_handle") != peer:
+        return refused("peer is not the pinned sender")
+    return None
+
+
 def _link(tip: dict[str, Any] | None, seq: int, prev: str) -> dict[str, Any] | None:
+    if not FLAGS["enforce_prev"]:
+        return None
     if not tip:
         if seq != 1 or prev != GENESIS:
             return refused("prev_hash does not match the previous frame")
@@ -252,6 +274,9 @@ def _accept_body(chain: dict[str, Any], frame: Any, options: dict[str, Any]) -> 
     if not checked["ok"]:
         return checked
     frame = snap["frame"]
+    party = _party(frame, options)
+    if party:
+        return party
     handle = _signer(frame)
     digest = str(checked["frame_hash"])
     if frame["kind"] == "packet":

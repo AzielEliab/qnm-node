@@ -1,8 +1,12 @@
 """Any-to-any store-and-forward.
 
-Every hop verifies the frame before a carrier is asked to send. A
-repeated frame hash is not forwarded again. Receive-only rows cannot
-be the transmit side of an ack.
+Every hop verifies the frame before a carrier is asked to send. The
+frame is stored and its hash is marked seen only after that send
+succeeds. A failed send leaves the chain where it was, so a retry
+forwards again.
+
+``seen`` is process memory. A restart forgets it. That replay state
+is volatile. It is capped so a long run cannot grow it without bound.
 """
 
 from __future__ import annotations
@@ -15,12 +19,16 @@ from qnsd.spine.codec import AUTHOR
 from qnsd.spine.frame import accept_frame_bytes, verify_frame
 from qnsd.spine.strict import parse_ingested
 
+FLAGS = {"enforce_verify_before_forward": True}
+SEEN_MAX = 1024
+
 
 class Bridge:
-    def __init__(self, carriers: dict[str, Carrier], chain: dict[str, Any]) -> None:
+    def __init__(self, carriers: dict[str, Carrier], chain: dict[str, Any], *, seen_max: int = SEEN_MAX) -> None:
         self.carriers = carriers
         self.chain = chain
         self.seen: set[str] = set()
+        self.seen_max = seen_max
 
     def ingest(self, raw: bytes, carrier_id: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
         result = accept_frame_bytes(self.chain, raw, options)
@@ -34,12 +42,9 @@ class Bridge:
     def relay(self, raw: bytes, *, src: str, dst: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
         if src not in self.carriers or dst not in self.carriers:
             return _bridge_refusal("CARRIER-NOT-READY", "carrier is not in the bridge")
-        checked = self._verified(raw, src, options)
-        if not checked["ok"] and checked.get("reason") != "sequence replay":
-            checked["forwarded"] = False
-            return checked
+        checked = self._preview(raw, src, options)
         digest = str(checked.get("frame_hash") or "")
-        if digest and digest in self.seen:
+        if digest and digest in self.seen and checked.get("reason") in ("", "sequence replay"):
             return {
                 **checked,
                 "ok": True,
@@ -48,14 +53,13 @@ class Bridge:
                 "reason": "frame hash already forwarded",
                 "author": AUTHOR,
             }
-        if not checked["ok"]:
+        if not checked["ok"] and FLAGS["enforce_verify_before_forward"]:
             checked["forwarded"] = False
             return checked
-        self.seen.add(digest)
-        return self._forward(checked, self.carriers[dst], raw)
+        return self._commit_after_send(raw, dst, checked, options)
 
-    def _verified(self, raw: bytes, carrier_id: str, options: dict[str, Any] | None) -> dict[str, Any]:
-        """Parser, snapshot, signature, and expected_tip. No forward yet."""
+    def _preview(self, raw: bytes, carrier_id: str, options: dict[str, Any] | None) -> dict[str, Any]:
+        """Parser, snapshot, signature, and expected_tip on a copy of the chain."""
         if isinstance(raw, bytes):
             try:
                 text = raw.decode("utf-8")
@@ -70,13 +74,42 @@ class Bridge:
         if not checked["ok"]:
             return self._mark(carrier_id, checked)
         preview = accept_frame_bytes(copy.deepcopy(self.chain), raw, options)
-        if not preview["ok"]:
-            if preview.get("reason") != "sequence replay":
-                accept_frame_bytes(self.chain, raw, options)
+        if not preview.get("frame_hash"):
             preview["frame_hash"] = checked.get("frame_hash") or ""
-            return self._mark(carrier_id, preview)
+        return self._mark(carrier_id, preview)
+
+    def _commit_after_send(
+        self,
+        raw: bytes,
+        dst: str,
+        checked: dict[str, Any],
+        options: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        digest = str(checked.get("frame_hash") or "")
+        if digest and digest in self.seen:
+            return {
+                **checked,
+                "ok": True,
+                "deduped": True,
+                "forwarded": False,
+                "reason": "frame hash already forwarded",
+                "author": AUTHOR,
+            }
+        if digest and len(self.seen) >= self.seen_max:
+            return _bridge_refusal("BRIDGE-SEEN-FULL", "replay set is full")
+        forwarded = self._forward(checked, self.carriers[dst], raw)
+        if not forwarded.get("forwarded"):
+            return forwarded
+        if not checked.get("ok"):
+            return forwarded
         stored = accept_frame_bytes(self.chain, raw, options)
-        return self._mark(carrier_id, stored)
+        stored = self._mark(str(checked.get("carrier_id") or dst), stored)
+        stored["forwarded"] = True
+        stored["deduped"] = False
+        stored["readiness"] = self.carriers[dst].readiness()
+        if stored.get("ok") and digest:
+            self.seen.add(digest)
+        return stored
 
     def return_ack(self, raw: bytes, *, ingress: str, transmit: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
         if ingress == transmit:
@@ -86,11 +119,11 @@ class Bridge:
         source = self.carriers[ingress]
         if not source.receive_only:
             return _bridge_refusal("ACK-CARRIER", "ingress is not receive-only")
-        checked = self.ingest(raw, ingress, options)
-        if not checked["ok"]:
+        checked = self._preview(raw, ingress, options)
+        if not checked["ok"] and FLAGS["enforce_verify_before_forward"]:
             checked["forwarded"] = False
             return checked
-        return self._forward(checked, self.carriers[transmit], raw)
+        return self._commit_after_send(raw, transmit, checked, options)
 
     def _forward(self, checked: dict[str, Any], carrier: Carrier, raw: bytes) -> dict[str, Any]:
         try:

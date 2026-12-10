@@ -60,7 +60,20 @@ class Endpoint:
     def recv_raw(self) -> bytes:
         return self.carrier.recv()
 
-    def ingest(self, raw: bytes, options: dict[str, Any] | None = None) -> dict[str, Any]:
+    def ingest(
+        self,
+        raw: bytes,
+        options: dict[str, Any] | None = None,
+        *,
+        peer_handle: str | None = None,
+        inbound: bool = True,
+    ) -> dict[str, Any]:
+        options = dict(options or {})
+        if inbound:
+            options["local_handle"] = self.handle
+            pinned = peer_handle or getattr(self, "peer_handle", None)
+            if pinned:
+                options["peer_handle"] = pinned
         result = accept_frame_bytes(self.chain, raw, options)
         result["carrier_id"] = self.carrier.id
         result["verify_path"] = "spine.accept_frame_bytes"
@@ -75,10 +88,11 @@ class Endpoint:
                 claimed_signer=str(result.get("signer") or ""),
             )
             result["refusal"] = {
-                "record_hash": sealed["record_hash"],
-                "prev_hash": sealed["prev_hash"],
-                "code": sealed["code"],
-                "reason": sealed["reason"],
+                "record_hash": sealed.get("record_hash") or "",
+                "prev_hash": sealed.get("prev_hash") or "",
+                "code": sealed.get("code") or "",
+                "reason": sealed.get("reason") or "",
+                "stored": sealed.get("stored", True),
             }
         return result
 
@@ -109,18 +123,27 @@ class Endpoint:
         return signed
 
 
+def _write_seed(path: Path, seed: bytes) -> None:
+    import os
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    try:
+        os.write(fd, seed)
+    finally:
+        os.close(fd)
+
+
 def _load_or_create(root: Path, seed: bytes | None) -> tuple[Any, bytes, str, str]:
     path = root / "keys" / "ed25519.seed"
-    path.parent.mkdir(parents=True, exist_ok=True)
     if seed is None and path.is_file():
         seed = path.read_bytes()
     if seed is None:
         seed = __import__("os").urandom(32)
-        path.write_bytes(seed)
-        path.chmod(0o600)
+        _write_seed(path, seed)
     elif not path.is_file():
-        path.write_bytes(seed)
-        path.chmod(0o600)
+        _write_seed(path, seed)
     private, raw, public, handle = key_from_seed(seed)
     card = {
         "v": WIRE,

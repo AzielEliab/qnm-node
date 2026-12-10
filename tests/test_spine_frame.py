@@ -27,6 +27,104 @@ VECTOR = json.loads((CONTRACT_DIR / "plane-p-frame.vector.json").read_text(encod
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_seed_is_created_mode_0600(tmp_path: Path) -> None:
+    import os
+    import stat
+
+    from qnsd.spine.carrier import open_carrier
+    from qnsd.spine.session import Endpoint
+
+    node = Endpoint(tmp_path, open_carrier("d2d_lan", scope="same-host-rehearsal", host="127.0.0.1"))
+    seed = tmp_path / "keys" / "ed25519.seed"
+    assert stat.S_IMODE(seed.stat().st_mode) == 0o600
+    assert stat.S_IMODE((tmp_path / "keys").stat().st_mode) == 0o700
+    assert node.handle.startswith("#")
+    assert os.path.isfile(seed)
+
+
+def test_bad_signature_handle_prev_and_payload_are_refused() -> None:
+    sender = key_from_seed(bytes.fromhex(VECTOR["seed_a_hex"]))
+    receiver = key_from_seed(bytes.fromhex(VECTOR["seed_b_hex"]))
+    other = key_from_seed(b"\x04" * 32)
+    payload = b"bound-checks"
+    frame = emit_packet(
+        sender[0],
+        src_handle=sender[3],
+        dst_handle=receiver[3],
+        public_key=sender[2],
+        seq=1,
+        prev_hash=GENESIS,
+        payload=payload,
+    )
+    chain = empty_chain()
+    flipped = dict(frame)
+    flipped["sig"] = ("A" if frame["sig"][:1] != "A" else "B") + frame["sig"][1:]
+    bad_sig = accept_frame_bytes(chain, canonical_bytes(flipped), accept_options(expected_tip=GENESIS, payload=payload))
+    assert bad_sig["reason"] == "signature does not verify"
+    assert chain["tips"]["packets"] == {}
+    mismatched = emit_packet(
+        sender[0],
+        src_handle=other[3],
+        dst_handle=receiver[3],
+        public_key=sender[2],
+        seq=1,
+        prev_hash=GENESIS,
+        payload=payload,
+    )
+    bad_handle = accept_frame_bytes(chain, canonical_bytes(mismatched), accept_options(expected_tip=GENESIS, payload=payload))
+    assert bad_handle["reason"] == "handle does not match the public key"
+    assert chain["tips"]["packets"] == {}
+    wrong_prev = emit_packet(
+        sender[0],
+        src_handle=sender[3],
+        dst_handle=receiver[3],
+        public_key=sender[2],
+        seq=1,
+        prev_hash="ab" * 32,
+        payload=payload,
+    )
+    genesis = accept_frame_bytes(chain, canonical_bytes(wrong_prev), accept_options(expected_tip=GENESIS, payload=payload))
+    assert genesis["reason"] == "prev_hash does not match the previous frame"
+    assert chain["tips"]["packets"] == {}
+    stored = accept_frame_bytes(chain, canonical_bytes(frame), accept_options(expected_tip=GENESIS, payload=payload))
+    assert stored["ok"] is True
+    nxt = emit_packet(
+        sender[0],
+        src_handle=sender[3],
+        dst_handle=receiver[3],
+        public_key=sender[2],
+        seq=2,
+        prev_hash="cd" * 32,
+        payload=payload,
+    )
+    linked = accept_frame_bytes(chain, canonical_bytes(nxt), accept_options(expected_tip=stored["frame_hash"], payload=payload))
+    assert linked["reason"] == "prev_hash does not match the previous frame"
+    assert chain["tips"]["packets"][sender[3]]["hash"] == stored["frame_hash"]
+    payload_miss = accept_frame_bytes(empty_chain(), canonical_bytes(frame), accept_options(expected_tip=GENESIS, payload=b"other"))
+    assert payload_miss["reason"] == "payload does not match payload_hash"
+    stranger = emit_packet(
+        sender[0],
+        src_handle=sender[3],
+        dst_handle=other[3],
+        public_key=sender[2],
+        seq=1,
+        prev_hash=GENESIS,
+        payload=payload,
+    )
+    refused = accept_frame_bytes(
+        empty_chain(),
+        canonical_bytes(stranger),
+        {**accept_options(expected_tip=GENESIS, payload=payload), "local_handle": receiver[3], "peer_handle": sender[3]},
+    )
+    assert refused["reason"] == "destination is not this node"
+    pinned = accept_frame_bytes(
+        empty_chain(),
+        canonical_bytes(frame),
+        {**accept_options(expected_tip=GENESIS, payload=payload), "local_handle": receiver[3], "peer_handle": other[3]},
+    )
+    assert pinned["reason"] == "peer is not the pinned sender"
+
+
 def test_vector_signature_and_expected_tip() -> None:
     chain = empty_chain()
     checked = verify_frame(VECTOR["frame"])

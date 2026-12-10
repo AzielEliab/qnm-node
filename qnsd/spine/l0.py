@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import socket
 from typing import Any
 
 from qnsd.spine.codec import AUTHOR
@@ -39,9 +40,9 @@ ICANN_TLDS = frozenset(
         "xyz",
         "ai",
         "ru",
+        "az",
     }
 )
-SIDENET_SUFFIXES = (".az", ".aziel")
 LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 
@@ -77,14 +78,38 @@ def _open(host: str) -> dict[str, Any]:
     }
 
 
+def canonical_ip(text: str) -> str | None:
+    """Collapse inet_aton aliases to a dotted address.
+
+    ``134744072`` and ``0x8080808`` are the same address as ``8.8.8.8``.
+    ``ipaddress.ip_address`` does not see those forms. This does not call
+    DNS.
+    """
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError:
+        pass
+    try:
+        packed = socket.inet_aton(text)
+    except OSError:
+        return None
+    return str(ipaddress.IPv4Address(packed))
+
+
 def _ip_sidenet(host: str) -> bool:
     try:
         parsed = ipaddress.ip_address(host)
     except ValueError:
         return False
+    if str(parsed) in ("0.0.0.0", "::"):
+        return False
     if parsed.is_loopback or parsed.is_private or parsed.is_link_local:
         return True
     return False
+
+
+def _is_cap7_name(host: str) -> bool:
+    return host == "aziel" or host.endswith(".aziel")
 
 
 def _is_hub(host: str) -> bool:
@@ -97,8 +122,6 @@ def _is_hub(host: str) -> bool:
 
 
 def _is_icann(host: str) -> bool:
-    if any(host.endswith(suffix) for suffix in SIDENET_SUFFIXES):
-        return False
     if "." not in host:
         return False
     tld = host.rsplit(".", 1)[-1]
@@ -117,8 +140,6 @@ def _sidenet_name(host: str) -> bool:
         return False
     if len(labels) == 1:
         return True
-    if len(labels) == 2 and labels[1] in ("az", "aziel"):
-        return True
     return False
 
 
@@ -129,6 +150,13 @@ def resolve_l0_target(host: str, *, sidenet_available: bool = True) -> dict[str,
         return _closed("l0 target refused")
     if FLAGS["enforce_hub"] and _is_hub(name):
         return _closed("hub hostname refused as an l0 target")
+    if _is_cap7_name(name):
+        return _closed("cap-7 name is not an os dns lookup", "CAP7-NO-OS-DNS")
+    alias = canonical_ip(name)
+    if alias is not None:
+        name = alias
+        if name in ("0.0.0.0",):
+            return _closed("l0 target refused")
     if FLAGS["enforce_icann"] and _is_icann(name):
         return _closed("icann name refused as an l0 target")
     if not _sidenet_name(name):
