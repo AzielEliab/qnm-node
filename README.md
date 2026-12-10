@@ -181,7 +181,11 @@ loopback plus a handle-key unlock; a remote peer is refused. Publish
 fails closed when a local ethics model is absent. `GET` does not enable
 any of these. See [docs/FED-MESH-1.0.md](docs/FED-MESH-1.0.md).
 The passphrase, when used, is `QNM_NODE_PASSPHRASE` in the environment,
-never an argument.
+never an argument. With no passphrase, the unattended secret is stored
+in the OS keyring when the optional `keyring` extra has a real backend.
+Otherwise `unattended.seal` (mode 0600) is the explicit file fallback,
+and `custody.json` says so. Refusing that fallback, migrating an old
+file, and hardware-backed keys need an owner decision.
 
 `qnm-node serve` is the **one local door** (127.0.0.1:8891). It prints `Open http://127.0.0.1:8891/local/ui`.
 `python -m qnsd serve` is an extra operator door and needs

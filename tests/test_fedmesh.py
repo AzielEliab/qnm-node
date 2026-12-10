@@ -98,7 +98,11 @@ def test_handle_matches_key_and_author_stays(tmp_path: Path) -> None:
     seal = tmp_path / "data" / "identity" / "private.seal"
     unattended = tmp_path / "data" / "identity" / "unattended.seal"
     assert stat.S_IMODE(seal.stat().st_mode) == 0o600
-    assert stat.S_IMODE(unattended.stat().st_mode) == 0o600
+    if node.fed.owner.seal_kind == "unattended-file":
+        assert stat.S_IMODE(unattended.stat().st_mode) == 0o600
+    else:
+        assert node.fed.owner.seal_kind == "os-keyring"
+        assert not unattended.exists()
     status = node.fed.public_status()
     assert status["anonymity"] is False
     assert status["nat_traversal"] is False

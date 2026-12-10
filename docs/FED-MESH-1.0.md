@@ -59,10 +59,18 @@ the public key. There is no central registry.
 The owner keystore is `data/identity/`. With `QNM_NODE_PASSPHRASE` set
 (environment only, never an argument), the seal is scrypt + AES-256-GCM.
 Argon2id is not used: it is not in the standard library or in the
-`cryptography` package this process depends on. With no passphrase, a
-random 32-byte `unattended.seal` (mode 0600) is the sealing key. A full
-disk copy includes that file. That is file-permission protection, not a
-passphrase.
+`cryptography` package this process depends on. The passphrase is not
+stored. With no passphrase, the unattended secret is stored in the OS
+keyring when a real backend is available (`seal` `os-keyring`; optional
+`keyring` extra). The identity directory then has no `unattended.seal`.
+When the OS keyring is not available, the fallback is a random 32-byte
+`unattended.seal` (mode 0600) beside the ciphertext (`seal`
+`unattended-file`). That fallback is file-permission protection. A copy
+of the directory includes the secret. `custody.json` records the tier,
+including that a local-file compromise and remote transport security
+are different controls. Whether to refuse this fallback, migrate an
+old file, or require hardware-backed keys needs an owner decision.
+This process does not move an existing `unattended.seal` on its own.
 
 Tenant keys use the tenant passphrase (minimum 8 characters). The
 passphrase is not stored and is not logged. Admin has no decrypt API.
@@ -379,5 +387,9 @@ Alignment points:
 - Replication is two copies, not a quorum. A single-homed message dies
   with its relay.
 - Upstream ChainLock / TemporalLock acknowledgement is not claimed.
-- Owner unattended seal is file permissions. Tenant passphrase seals
-  are real scrypt seals; the OS user can still copy the ciphertext.
+- Owner custody is one of: passphrase (secret not stored), OS keyring
+  (secret not in the identity directory), or the explicit
+  `unattended.seal` file fallback. The file fallback is file
+  permissions. Tenant passphrase seals are real scrypt seals; the OS
+  user can still copy the ciphertext. Hardware-backed keys are not
+  implemented (needs owner decision).
