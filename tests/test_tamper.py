@@ -28,15 +28,18 @@ def test_ingress_tamper_isolates(tmp_path: Path) -> None:
     assert out["state"] == "ISOLATED"
 
 
-def test_chain_mismatch_isolates(tmp_path: Path) -> None:
+def test_chain_mismatch_refuses_load(tmp_path: Path) -> None:
     node = Node(tmp_path)
     node.boot(entropy=b"e", nonce=b"n")
+    held = node.chain.tip
     chain = tmp_path / "data" / "chain" / "node.jsonl"
     text = chain.read_text(encoding="utf-8")
     chain.write_text(text.replace('"boot"', '"BOOT"'), encoding="utf-8")
-    node.chain._load()
-    out = node.check_tamper()
-    assert out["state"] == "ISOLATED"
+    with pytest.raises(QNMRefuse) as exc:
+        node.chain._load()
+    assert exc.value.code == "QNM-CHAIN-TIP"
+    assert node.chain.tip == held
+    assert node.state != "ISOLATED"
 
 
 def test_no_heal_from_isolated(tmp_path: Path) -> None:
