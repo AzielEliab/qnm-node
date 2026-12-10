@@ -1,0 +1,9 @@
+{
+  "v": "AZN-L0-ORDER-1.0",
+  "author": "Aziel Eliab",
+  "license": "Apache-2.0",
+  "order": ["aznet-sidenet", "hub-sites-fraggate"],
+  "cap7_resolves_to_hub": false,
+  "network": false,
+  "implemented_in_aznet_sidenet": false
+}

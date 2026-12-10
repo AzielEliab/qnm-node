@@ -1,0 +1,30 @@
+{
+  "v": "AZN-NODE-MANIFEST-1.0",
+  "author": "Aziel Eliab",
+  "license": "Apache-2.0",
+  "public_key": "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
+  "handle": "#CPV0CWYPXP4",
+  "bearers": {
+    "lan": false,
+    "wifi": false,
+    "bluetooth": false,
+    "rf": false,
+    "photon": false,
+    "am": false,
+    "fm": false,
+    "xm": false,
+    "satellite": false
+  },
+  "relay_opt_in": false,
+  "bootstrap_addresses": ["bootstrap.example.invalid:8894"],
+  "nat_hole_punch": false,
+  "nat_peers_fall_back_to_relays": true,
+  "paid_satellite": "HELD",
+  "satellite_spend": false,
+  "decryption_complete": false,
+  "dns": false,
+  "registers_tld": false,
+  "cap7_is_icann": false,
+  "public_icann": false,
+  "public_egress": false
+}

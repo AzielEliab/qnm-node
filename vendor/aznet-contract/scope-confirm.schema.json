@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AzielEliab/aznet/contract/scope-confirm.schema.json",
+  "title": "AZN-SCOPE-CONFIRM-1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "author", "scopes", "confirm_means", "refusals", "mutates_without_confirm"],
+  "properties": {
+    "v": { "const": "AZN-SCOPE-CONFIRM-1.0" },
+    "author": { "const": "Aziel Eliab" },
+    "license": { "const": "Apache-2.0" },
+    "source_pr": { "const": "https://github.com/AzielEliab/aziel-runtime/pull/402" },
+    "source_merged": { "const": false },
+    "scopes": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "prefixItems": [
+        { "const": "read_only" },
+        { "const": "low_risk_write" },
+        { "const": "high_risk" }
+      ]
+    },
+    "confirm_means": { "const": "boolean true" },
+    "refusals": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "prefixItems": [
+        { "const": "CONFIRM-REQUIRED" },
+        { "const": "TOOL-OUT-OF-SCOPE" },
+        { "const": "COST-HELD" }
+      ]
+    },
+    "mutates_without_confirm": { "const": false },
+    "paid_satellite": { "const": "HELD" }
+  }
+}

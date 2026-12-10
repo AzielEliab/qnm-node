@@ -15,6 +15,210 @@ flip. The evidence is this procedure's receipts.
 Do not bind `0.0.0.0`. Do not use the HTTP port 8891 for this. Do not
 point the nodes at the same data directory. Do not call a relay.
 
+## AZN-SPINE-FRAME-1.0 on two machines
+
+This section is the operator procedure for spine frames. It is not a
+result. CI runs a same-host rehearsal on `127.0.0.1` with two ports.
+That rehearsal is the only place LAN TCP is labelled `READY`, and
+only after a loopback socket exists. A configured host string with
+no socket is not `READY`. It does not prove two machines. `live`
+stays false. `decryption_complete` stays false. `cross_host_proven`
+stays false until you run this and the receipts verify. Do not call
+that run LIVE.
+
+The contract pin is aznet `ec26b668a1e7c2fc47034864d4b0cd0b6d2e946c`
+(the hardening on PR 19). The carrier papers are aziel-runtime
+`52ccab1d6ccb3f87bafdb9a7b022425a2b6ba1ea`.
+
+LAN TCP (`d2d_lan`) is the only implemented carrier. Wi-Fi and Wi-Fi
+Direct, Bluetooth (BLE GATT and RFCOMM), cellular RF, photon and QR,
+NFC tap, serial (UART, RS-232, USB-serial), USB file drop, SD card,
+AM, FM, satellite receive, XM SDARS, and the satellite relay are
+`NOT-READY`. Each of those needs its own two-host procedure later.
+XM SDARS and `satellite_relay` stay HELD: `enabled` false, `live`
+false, `transmit` false, no spend, no SKU. Receive-only rows do not
+send. Paid satellite stays HELD. Cap-7 is not ICANN. Remain-OFF is
+untouched.
+
+### Install
+
+On each machine, the same commit:
+
+```bash
+git rev-parse HEAD
+python -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+```
+
+### Keys
+
+Each host generates its own key in its own data directory. The seed
+stays on that disk, mode `0600`. Do not copy it. Do not commit it.
+Do not type a key into this file or into git.
+
+```bash
+python scripts/spine_lan.py --data-dir "$HOME/qns-spine" init
+python scripts/spine_lan.py --data-dir "$HOME/qns-spine" show > "$HOME/qns-spine-public.json"
+```
+
+`show` prints `handle` and `public_key` only. Copy the public JSON to
+the other machine on a channel you already trust. Confirm the two
+handles differ.
+
+### Firewall and port
+
+Pick a port that is not 8891. The examples use 8896. On B, allow only
+A's address:
+
+```bash
+sudo ufw allow from 192.168.1.10 to any port 8896 proto tcp
+```
+
+Do not open the port to the world. Do not bind `0.0.0.0`. `--bind`
+must be a literal sidenet IPv4 address. `foo.az`, `dns.google`, and
+`8.8.8.8` are refused before any socket call. A hub hostname such as
+`aziel-runtime.vibelock.workers.dev`, and an ICANN name such as
+`example.com`, are refused before any connect.
+
+### Start
+
+On B (`192.168.1.20`):
+
+```bash
+python scripts/spine_lan.py --data-dir "$HOME/qns-spine" listen \
+  --bind 192.168.1.20 --port 8896 \
+  --peer-card /path/to/a-public.json \
+  --accept-timeout 30 \
+  --expected-tip 0000000000000000000000000000000000000000000000000000000000000000
+```
+
+On A (`192.168.1.10`), after B is listening:
+
+```bash
+python scripts/spine_lan.py --data-dir "$HOME/qns-spine" send \
+  --bind 192.168.1.10 \
+  --address 192.168.1.20:8896 \
+  --card /path/to/b-public.json \
+  --text 'lan-two-host' \
+  --expected-tip 0000000000000000000000000000000000000000000000000000000000000000
+```
+
+`--expected-tip` is required on `listen` and on `send`. There is no
+default. The first frame uses 64 zero hex as `prev_hash` and as
+`expected_tip`, and you pass that value yourself. A frame without
+`expected_tip`, or with a tip that is not B's current tip, is refused
+and B's tip stays where it was. Omitting the flag exits with
+`EXPECTED-TIP-REQUIRED`.
+
+`listen` requires `--peer-card`. Without it the command exits with
+`PEER-CARD-REQUIRED` and does not accept a frame. The card is the
+only sender B will accept.
+
+### Expected output
+
+Readiness on these commands is `UNPROVEN`, not `READY`. `READY` is
+only the same-host rehearsal. Every line has `"live": false` and
+`"decryption_complete": false`.
+
+B's first line is the listen banner:
+
+```json
+{"ok": true, "readiness": "UNPROVEN", "live": false, "decryption_complete": false, "bind": "192.168.1.20", "port": 8896, "accept_timeout": 30.0}
+```
+
+After the frame, B prints one hash-linked step receipt. A prints one
+too. Hashes differ on every run because each host generated its own
+key. Compare the fields, not a sample hash from another machine.
+
+| Field | Pass |
+| --- | --- |
+| `ok` | true |
+| `step` | `listen` on B, `send` on A |
+| `readiness` | `UNPROVEN` |
+| `live` | false |
+| `decryption_complete` | false |
+| `prev_hash` | 64 zero hex on the first receipt |
+| `record_hash` | 64 lowercase hex |
+| `sig` | present (Ed25519 over the receipt body) |
+| `frame_hash` | the same 64 hex on A's send receipt and B's listen receipt |
+
+A refusal is `"ok": false` plus a `reason`. A missing or stale
+`expected_tip` says `expected_tip is required` or `expected_tip does
+not match`. A bad ack hash says `packet is not in the chain`. A bad
+ack signer says `ack signer is not the destination`. Parser refusals
+use `DUPLICATE_JSON_KEY`, `UNSAFE_INTEGER`, `NONCANONICAL_NUMBER`,
+`MALFORMED_JSON`, or `JSON_DEPTH`.
+
+### Receipts
+
+On each host:
+
+```bash
+python scripts/spine_lan.py --data-dir "$HOME/qns-spine" receipts
+```
+
+That prints `spine/receipts.jsonl` and `spine/refusals.jsonl` from
+that data directory. Copy both files from both hosts. A pass is:
+
+- A's `frame_hash` equals B's `frame_hash`
+- each file's `prev_hash` matches the previous `record_hash` (64
+  zeros for the first)
+- each `sig` verifies with that host's `public_key`
+- `live` is false and `decryption_complete` is false on every line
+- readiness is `UNPROVEN`, not `READY`
+
+A fail is a broken `prev_hash`, a signature that does not verify, a
+different `frame_hash` on the two hosts, `"ok": false` on the send or
+the listen receipt, or a connect to a hub or an ICANN name.
+
+The same-host command `python scripts/spine_rehearsal.py` prints one
+hash-linked receipt per step, including refusals. A zero exit there
+is the rehearsal. It is still one machine.
+
+`listen` waits at most `--accept-timeout` seconds (default 30) for
+one peer. `--peer-card` is required. B accepts only that sender, and
+only a frame whose `dst_handle` is B. A numeric address such as
+`134744072` or `0x8080808` is the same address as `8.8.8.8` and is
+refused. `.az` is an internal Cap-7 mesh suffix, including a name
+with a trailing dot. Azerbaijan holds that string as an ICANN ccTLD,
+so this node never sends a `.az` lookup to system DNS. The public
+index form is `.aziel`. Cap-7 is not ICANN. 6to4 (`2002::/16`),
+Teredo (`2001:0::/32`), and IPv4-mapped addresses are not sidenet
+targets.
+
+The accept chain is stored at `spine/chain.json` in the data directory
+and reloaded when the process starts again. The file mode is `0600`.
+It has no hash link and is not authenticated. A local writer who
+deletes or replaces that file resets the tip. The next process then
+accepts a replay of a frame this data directory had already accepted.
+That is a known limit. `0600` keeps other accounts from reading the
+file. It does not stop the account that owns the directory.
+
+Pass the tip from the last receipt as `--expected-tip`. The zero tip
+is only for a chain that has not accepted a frame. `send` stores the frame on this data directory's chain before it
+opens a socket. A frame that does not link is not transmitted. `send`
+uses the next `seq` from that chain. `--seq` overrides that. A second
+packet is not seq 1. `--seq` below 1 is refused. The
+bridge forward-dedup set is separate. It lives in that process, stops
+at 1024 hashes, and does not drop older ones. A restart forgets which
+hashes were forwarded. The refusal log stops at 1024 records and
+answers `REFUSAL-LOG-FULL`. Each stored refusal line has an Ed25519
+signature over the body that was written. `verify_all` checks that
+signature and the hash link.
+
+The vendored copy under `vendor/aznet-contract` is the contract
+directory only. Its node tests expect the aznet repository layout
+(`node --test contract/test/*.test.mjs` from that repo, including
+`aznet.names`). They are not run from this checkout. The Python pin
+test checks the vendored bytes.
+
+## Packet adapter on two machines
+
+The steps below are the earlier QNS-LAN packet adapter. They are a
+different socket from the spine frames above. They are also unproven
+until two machines run them. `live` stays false.
+
 ## What you need
 
 - Two machines on the same LAN. Different OS users are not enough if they share one kernel and one disk.

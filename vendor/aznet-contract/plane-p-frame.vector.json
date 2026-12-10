@@ -1,0 +1,64 @@
+{
+  "wire": "AZN-SPINE-FRAME-1.0",
+  "note": "Test seed from tests/vectors/azn-name-1.0.json and a second seed of 32 0x02 bytes. Not a production key.",
+  "canonicalization": "UTF-8 JSON, keys sorted lexicographically, separators comma and colon, no extra whitespace. sig is outside those bytes.",
+  "field_order": [
+    "dst_handle",
+    "kind",
+    "payload_hash",
+    "prev_hash",
+    "public_key",
+    "seq",
+    "src_handle",
+    "v"
+  ],
+  "canonical_utf8": "{\"dst_handle\":\"#D8W07NFGB68\",\"kind\":\"packet\",\"payload_hash\":\"6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445\",\"prev_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"public_key\":\"ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ\",\"seq\":1,\"src_handle\":\"#CPV0CWYPXP4\",\"v\":\"AZN-SPINE-FRAME-1.0\"}",
+  "canonical_sha256": "117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4121a72829f759379",
+  "payload_utf8": "spine-packet-1",
+  "payload_hash": "6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445",
+  "seed_a_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+  "seed_b_hex": "0202020202020202020202020202020202020202020202020202020202020202",
+  "public_key_a": "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
+  "handle_a": "#CPV0CWYPXP4",
+  "public_key_b": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q",
+  "handle_b": "#D8W07NFGB68",
+  "sig": "8QEKMyHJM2Nf82fGRjoXwXVxuJFQFSOAQk3JXRoNWD7164rPPfqZXHFZV-LznMbXmWWR_5yxpCf4SWnzgtToDg",
+  "frame": {
+    "v": "AZN-SPINE-FRAME-1.0",
+    "kind": "packet",
+    "src_handle": "#CPV0CWYPXP4",
+    "dst_handle": "#D8W07NFGB68",
+    "seq": 1,
+    "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "payload_hash": "6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445",
+    "public_key": "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
+    "sig": "8QEKMyHJM2Nf82fGRjoXwXVxuJFQFSOAQk3JXRoNWD7164rPPfqZXHFZV-LznMbXmWWR_5yxpCf4SWnzgtToDg"
+  },
+  "receipt_four_field": {
+    "previous_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "request": "pin the spine receipt envelope",
+    "output": "held",
+    "event": {
+      "spec": "AZN-SPINE-FRAME-1.0",
+      "surface": "contract",
+      "method": "POST",
+      "path": "/contract/receipt",
+      "status": "held",
+      "tool": "absent"
+    }
+  },
+  "receipt_hash": "0802777cef79d1218ffd18bc6c588a6ae63b4c1ab985203db6ebb829dea8ac82",
+  "receipt_canonical_utf8": "{\"handle\":\"#CPV0CWYPXP4\",\"kind\":\"receipt\",\"payload_hash\":\"6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445\",\"prev_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"public_key\":\"ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ\",\"receipt_hash\":\"0802777cef79d1218ffd18bc6c588a6ae63b4c1ab985203db6ebb829dea8ac82\",\"seq\":1,\"v\":\"AZN-SPINE-FRAME-1.0\"}",
+  "receipt_sig": "NNsLOM8HjI_7KNzmgG8U1U8IVROLZUvJcAxldkKuse8tUHW5ri3FHqCSQLZtvQss6wDlPqpjHG9yE7jiEC6hDA",
+  "receipt": {
+    "v": "AZN-SPINE-FRAME-1.0",
+    "kind": "receipt",
+    "handle": "#CPV0CWYPXP4",
+    "public_key": "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
+    "seq": 1,
+    "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "payload_hash": "6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445",
+    "receipt_hash": "0802777cef79d1218ffd18bc6c588a6ae63b4c1ab985203db6ebb829dea8ac82",
+    "sig": "NNsLOM8HjI_7KNzmgG8U1U8IVROLZUvJcAxldkKuse8tUHW5ri3FHqCSQLZtvQss6wDlPqpjHG9yE7jiEC6hDA"
+  }
+}

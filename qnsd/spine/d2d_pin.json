@@ -1,0 +1,13 @@
+{
+  "repo": "AzielEliab/aziel-runtime",
+  "commit": "52ccab1d6ccb3f87bafdb9a7b022425a2b6ba1ea",
+  "paths": [
+    "docs/designs/D2D-CARRIERS-1.0.md",
+    "docs/designs/QNM-RF-BANDS-1.0.md"
+  ],
+  "content_sha256": "23cf63274775c19730f3fc606f2556d6aafb698123e0a055cbddbdc380cf0d99",
+  "files": {
+    "docs/designs/D2D-CARRIERS-1.0.md": "3401a4f3ed96bc3a9395e2ededd615e3098dbb25d829c305259d82b0505cd371",
+    "docs/designs/QNM-RF-BANDS-1.0.md": "7ef7f0356c141f3a57a8b037ef0d2587e716924c9f162cccfa793589721f5785"
+  }
+}
