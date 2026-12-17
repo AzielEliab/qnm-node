@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AzielEliab/aznet/contract/vault-handoff.schema.json",
+  "title": "AZN-VAULT-HANDOFF-1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "author",
+    "license",
+    "trigger",
+    "tier",
+    "packet_hash",
+    "frame_hash",
+    "ack_hashes",
+    "ciphertext",
+    "hash_rule",
+    "age_from",
+    "age",
+    "traffic_timing",
+    "age_status",
+    "timing_status",
+    "decryption_complete",
+    "status",
+    "lumen_encrypted",
+    "key_role"
+  ],
+  "properties": {
+    "v": { "const": "AZN-VAULT-HANDOFF-1.0" },
+    "author": { "const": "Aziel Eliab" },
+    "license": { "const": "Apache-2.0" },
+    "trigger": { "enum": ["relay_ttl_expiry", "ack"] },
+    "tier": { "const": "first_layer" },
+    "packet_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "frame_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "ack_hashes": {
+      "type": "array",
+      "minItems": 0,
+      "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+    },
+    "ciphertext": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9._~-]+$" },
+    "hash_rule": { "const": "sha256-sorted-canonical" },
+    "age_from": { "const": "first_admission" },
+    "age": { "type": "null" },
+    "traffic_timing": { "type": "null" },
+    "age_status": { "const": "TBD" },
+    "timing_status": { "const": "TBD" },
+    "decryption_complete": { "const": false },
+    "status": { "const": "NOT-READY" },
+    "lumen_encrypted": { "const": false },
+    "key_role": { "const": "operator-local" }
+  }
+}

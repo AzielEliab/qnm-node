@@ -1,0 +1,35 @@
+{
+  "wire": "AZN-SPINE-FRAME-1.0",
+  "note": "Ack test vector. Seeds match plane-p-frame.vector.json. Not a production key. packet_id is the packet frame hash.",
+  "payload_utf8": "spine-ack-1",
+  "payload_hash": "28a529ec09b6df479111798bd8328d269ffad07766f1fc9961c7e987e8e59594",
+  "packet_frame_hash": "0bc44eae87eaee82ab30d8e330921b70bce4ab3fc12c8be61eb105382051e349",
+  "field_order": [
+    "ack_level",
+    "dst_handle",
+    "kind",
+    "packet_id",
+    "payload_hash",
+    "prev_hash",
+    "public_key",
+    "seq",
+    "src_handle",
+    "v"
+  ],
+  "canonical_utf8": "{\"ack_level\":\"received\",\"dst_handle\":\"#CPV0CWYPXP4\",\"kind\":\"ack\",\"packet_id\":\"0bc44eae87eaee82ab30d8e330921b70bce4ab3fc12c8be61eb105382051e349\",\"payload_hash\":\"28a529ec09b6df479111798bd8328d269ffad07766f1fc9961c7e987e8e59594\",\"prev_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"public_key\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"seq\":1,\"src_handle\":\"#D8W07NFGB68\",\"v\":\"AZN-SPINE-FRAME-1.0\"}",
+  "canonical_sha256": "fcdb80b3eb94bba6e4940da24f6d7c9f4f584b906fc0429fab29f85bdb408fc9",
+  "sig": "7RyQsYFB3hdMQ_a4so6SFz6WcFiLYcMO-ynDSipL6EkyGAWDV_JK0mD2uYyuVDuHW2gfpYibRaYYvopmZnNKDA",
+  "ack": {
+    "v": "AZN-SPINE-FRAME-1.0",
+    "kind": "ack",
+    "src_handle": "#D8W07NFGB68",
+    "dst_handle": "#CPV0CWYPXP4",
+    "seq": 1,
+    "prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "payload_hash": "28a529ec09b6df479111798bd8328d269ffad07766f1fc9961c7e987e8e59594",
+    "packet_id": "0bc44eae87eaee82ab30d8e330921b70bce4ab3fc12c8be61eb105382051e349",
+    "ack_level": "received",
+    "public_key": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q",
+    "sig": "7RyQsYFB3hdMQ_a4so6SFz6WcFiLYcMO-ynDSipL6EkyGAWDV_JK0mD2uYyuVDuHW2gfpYibRaYYvopmZnNKDA"
+  }
+}

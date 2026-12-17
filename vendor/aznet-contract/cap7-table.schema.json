@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AzielEliab/aznet/contract/cap7-table.schema.json",
+  "title": "AZN-CAP7-TABLE-1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "author",
+    "cap7_is_icann",
+    "public_icann",
+    "public_egress",
+    "count",
+    "real_count",
+    "decoy_count",
+    "public_gateway_count",
+    "routed",
+    "entries",
+    "per_node_aziel_slots"
+  ],
+  "properties": {
+    "v": { "const": "AZN-CAP7-TABLE-1.0" },
+    "author": { "const": "Aziel Eliab" },
+    "license": { "const": "Apache-2.0" },
+    "cap7_is_icann": { "const": false },
+    "public_icann": { "const": false },
+    "public_egress": { "const": false },
+    "count": { "const": 7 },
+    "real_count": { "const": 4 },
+    "decoy_count": { "const": 3 },
+    "public_gateway_count": { "const": 2 },
+    "routed": { "const": false },
+    "entries": {
+      "type": "array",
+      "minItems": 7,
+      "maxItems": 7,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "mesh_name", "alias", "kind", "mirrors", "access", "resolves_to_hub", "public_icann", "public_egress", "routed"],
+        "properties": {
+          "label": { "enum": ["azgrid", "azbooth", "azcloak", "azvault", "azshift", "azflag", "azstandby"] },
+          "mesh_name": { "type": "string" },
+          "alias": { "type": "string" },
+          "kind": { "enum": ["real", "decoy"] },
+          "mirrors": { "type": ["string", "null"] },
+          "access": { "enum": ["public_gateway", "pairing_and_azbrowser_flag"] },
+          "resolves_to_hub": { "const": false },
+          "public_icann": { "const": false },
+          "public_egress": { "const": false },
+          "routed": { "const": false }
+        }
+      }
+    },
+    "per_node_aziel_slots": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reserved", "reserved_count", "user_claimable", "replaces_decoys"],
+      "properties": {
+        "reserved": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "enum": ["ae", "corpus", "godlock", "hdj"] } },
+        "reserved_count": { "const": 4 },
+        "user_claimable": { "const": 3 },
+        "replaces_decoys": { "const": false },
+        "note": { "type": "string" }
+      }
+    }
+  }
+}

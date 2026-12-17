@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AzielEliab/aznet/contract/plane-p-frame.schema.json",
+  "title": "AZN-SPINE-FRAME-1.0 packet",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "kind", "src_handle", "dst_handle", "seq", "prev_hash", "payload_hash", "public_key", "sig"],
+  "properties": {
+    "v": { "const": "AZN-SPINE-FRAME-1.0" },
+    "kind": { "const": "packet" },
+    "src_handle": { "type": "string", "pattern": "^#[0-9A-HJKMNP-TV-Z]{11}$" },
+    "dst_handle": { "type": "string", "pattern": "^#[0-9A-HJKMNP-TV-Z]{11}$" },
+    "seq": { "type": "integer", "minimum": 1 },
+    "prev_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "payload_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "public_key": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+    "sig": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+  }
+}

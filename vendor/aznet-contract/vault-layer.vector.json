@@ -1,0 +1,179 @@
+{
+  "v": "AZN-VAULT-LAYER-1.0",
+  "author": "Aziel Eliab",
+  "license": "Apache-2.0",
+  "status": "NOT-READY",
+  "readout": "a4f859a4",
+  "note": "Interface vector. Ciphertext sample is not a key. Lumen digests are insertion-order samples and are not recomputed by the checker. The receipt is self-attested and hash-linked, unsigned. The test pin is the spine test public key. It is not a production Lumen key and it is not the vault encryption key.",
+  "packet_hash": "6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445",
+  "frame_hash": "117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4121a72829f759379",
+  "ack_hash": "6ac8f3e16bfbdac20b290db7d7b54caad5b691a12f2ac6ec0214755668d251fd",
+  "ciphertext": "vault-ciphertext-exact",
+  "custodial_hex": "8b8a10ae3084a16f8001448032f1874110f9528b96a4ad1c4a44684cfcdcc3d803e4f5ac55d07c82ebcca971d1050d0f3b4cac733c9d9fea05029d5e7e02e893",
+  "quarantine_hex": "1444e9a7caaa24536a32be9dd6988a27f75589008df9c0128df2a692505a811e21aaf1ff5051c5c35fba8393985cc0f7870bf0695cf51a8f9c0aae6fe78e86d7",
+  "custodial_preimage": "custodial\n6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445\n117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4121a72829f759379\n6ac8f3e16bfbdac20b290db7d7b54caad5b691a12f2ac6ec0214755668d251fd",
+  "quarantine_preimage": "quarantine\n6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445\n117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4121a72829f759379\n6ac8f3e16bfbdac20b290db7d7b54caad5b691a12f2ac6ec0214755668d251fd",
+  "test_pin_public_key": "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
+  "linkage": "hash-linked, unsigned",
+  "handoff": {
+    "v": "AZN-VAULT-HANDOFF-1.0",
+    "author": "Aziel Eliab",
+    "license": "Apache-2.0",
+    "trigger": "ack",
+    "tier": "first_layer",
+    "packet_hash": "6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445",
+    "frame_hash": "117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4121a72829f759379",
+    "ack_hashes": [
+      "6ac8f3e16bfbdac20b290db7d7b54caad5b691a12f2ac6ec0214755668d251fd"
+    ],
+    "ciphertext": "vault-ciphertext-exact",
+    "hash_rule": "sha256-sorted-canonical",
+    "age_from": "first_admission",
+    "age": null,
+    "traffic_timing": null,
+    "age_status": "TBD",
+    "timing_status": "TBD",
+    "decryption_complete": false,
+    "status": "NOT-READY",
+    "lumen_encrypted": false,
+    "key_role": "operator-local"
+  },
+  "handoff_canonical_utf8": "{\"ack_hashes\":[\"6ac8f3e16bfbdac20b290db7d7b54caad5b691a12f2ac6ec0214755668d251fd\"],\"age\":null,\"age_from\":\"first_admission\",\"age_status\":\"TBD\",\"author\":\"Aziel Eliab\",\"ciphertext\":\"vault-ciphertext-exact\",\"decryption_complete\":false,\"frame_hash\":\"117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4121a72829f759379\",\"hash_rule\":\"sha256-sorted-canonical\",\"key_role\":\"operator-local\",\"license\":\"Apache-2.0\",\"lumen_encrypted\":false,\"packet_hash\":\"6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445\",\"status\":\"NOT-READY\",\"tier\":\"first_layer\",\"timing_status\":\"TBD\",\"traffic_timing\":null,\"trigger\":\"ack\",\"v\":\"AZN-VAULT-HANDOFF-1.0\"}",
+  "handoff_sha256": "257d26158d0befb4c78897a805070bb0836b4f8e6160d0b9bc997f52c2c5f466",
+  "receipt": {
+    "v": "AZN-VAULT-RECEIPT-1.0",
+    "author": "Aziel Eliab",
+    "license": "Apache-2.0",
+    "packet_hash": "6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445",
+    "frame_hash": "117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4121a72829f759379",
+    "ack_hashes": [
+      "6ac8f3e16bfbdac20b290db7d7b54caad5b691a12f2ac6ec0214755668d251fd"
+    ],
+    "tier": "first_layer",
+    "ciphertext_sha256": "4d8189f4a05bc22558fca98c81d1e3f4bb6332906b24d4835db55065e12d4099",
+    "hashes": [
+      {
+        "name": "packet_hash",
+        "hex": "6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445",
+        "rule": "sha256-sorted-canonical",
+        "side": "aznet"
+      },
+      {
+        "name": "frame_hash",
+        "hex": "117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4121a72829f759379",
+        "rule": "sha256-sorted-canonical",
+        "side": "aznet"
+      },
+      {
+        "name": "ack_hashes",
+        "hex": "74362970f81661f0ea385fc30b118502d01caa389ed95b39bfada3e86b1fb09a",
+        "rule": "sha256-sorted-canonical",
+        "side": "aznet"
+      },
+      {
+        "name": "custodial",
+        "hex": "8b8a10ae3084a16f8001448032f1874110f9528b96a4ad1c4a44684cfcdcc3d803e4f5ac55d07c82ebcca971d1050d0f3b4cac733c9d9fea05029d5e7e02e893",
+        "rule": "sha512-insertion-order",
+        "side": "lumen"
+      },
+      {
+        "name": "quarantine",
+        "hex": "1444e9a7caaa24536a32be9dd6988a27f75589008df9c0128df2a692505a811e21aaf1ff5051c5c35fba8393985cc0f7870bf0695cf51a8f9c0aae6fe78e86d7",
+        "rule": "sha512-insertion-order",
+        "side": "lumen"
+      }
+    ],
+    "linkage": "hash-linked, unsigned",
+    "self_attested": true,
+    "attestation": "self",
+    "decryption_complete": false,
+    "status": "NOT-READY",
+    "quarantine_durable": false,
+    "rehash": false,
+    "binding": "5ade75dc7d58585a96ca2a3e03732ddd652d8e012d267a7e5f07d98dd70dc892"
+  },
+  "receipt_canonical_utf8": "{\"ack_hashes\":[\"6ac8f3e16bfbdac20b290db7d7b54caad5b691a12f2ac6ec0214755668d251fd\"],\"attestation\":\"self\",\"author\":\"Aziel Eliab\",\"binding\":\"5ade75dc7d58585a96ca2a3e03732ddd652d8e012d267a7e5f07d98dd70dc892\",\"ciphertext_sha256\":\"4d8189f4a05bc22558fca98c81d1e3f4bb6332906b24d4835db55065e12d4099\",\"decryption_complete\":false,\"frame_hash\":\"117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4121a72829f759379\",\"hashes\":[{\"hex\":\"6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445\",\"name\":\"packet_hash\",\"rule\":\"sha256-sorted-canonical\",\"side\":\"aznet\"},{\"hex\":\"117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4121a72829f759379\",\"name\":\"frame_hash\",\"rule\":\"sha256-sorted-canonical\",\"side\":\"aznet\"},{\"hex\":\"74362970f81661f0ea385fc30b118502d01caa389ed95b39bfada3e86b1fb09a\",\"name\":\"ack_hashes\",\"rule\":\"sha256-sorted-canonical\",\"side\":\"aznet\"},{\"hex\":\"8b8a10ae3084a16f8001448032f1874110f9528b96a4ad1c4a44684cfcdcc3d803e4f5ac55d07c82ebcca971d1050d0f3b4cac733c9d9fea05029d5e7e02e893\",\"name\":\"custodial\",\"rule\":\"sha512-insertion-order\",\"side\":\"lumen\"},{\"hex\":\"1444e9a7caaa24536a32be9dd6988a27f75589008df9c0128df2a692505a811e21aaf1ff5051c5c35fba8393985cc0f7870bf0695cf51a8f9c0aae6fe78e86d7\",\"name\":\"quarantine\",\"rule\":\"sha512-insertion-order\",\"side\":\"lumen\"}],\"license\":\"Apache-2.0\",\"linkage\":\"hash-linked, unsigned\",\"packet_hash\":\"6a314312f723eee2edc19c138181170b96f6b08074d62af343ec742251406445\",\"quarantine_durable\":false,\"rehash\":false,\"self_attested\":true,\"status\":\"NOT-READY\",\"tier\":\"first_layer\",\"v\":\"AZN-VAULT-RECEIPT-1.0\"}",
+  "receipt_sha256": "109616021ee5128b93034e2848eaaca1b6b180d6affe9d1f40948f025fabf8bf",
+  "tiers": [
+    {
+      "v": "AZN-VAULT-TIER-1.0",
+      "author": "Aziel Eliab",
+      "license": "Apache-2.0",
+      "id": "first_layer",
+      "order": 0,
+      "age_from": "first_admission",
+      "age": null,
+      "traffic_timing": null,
+      "age_status": "TBD",
+      "timing_status": "TBD",
+      "promoted_by": [
+        "oracle",
+        "guards"
+      ],
+      "cleaner": "every_hop",
+      "promotion": "manual",
+      "scheduler": false
+    },
+    {
+      "v": "AZN-VAULT-TIER-1.0",
+      "author": "Aziel Eliab",
+      "license": "Apache-2.0",
+      "id": "midterm",
+      "order": 1,
+      "age_from": "first_admission",
+      "age": null,
+      "traffic_timing": null,
+      "age_status": "TBD",
+      "timing_status": "TBD",
+      "promoted_by": [
+        "oracle",
+        "guards"
+      ],
+      "cleaner": "every_hop",
+      "promotion": "manual",
+      "scheduler": false
+    },
+    {
+      "v": "AZN-VAULT-TIER-1.0",
+      "author": "Aziel Eliab",
+      "license": "Apache-2.0",
+      "id": "historical_master",
+      "order": 2,
+      "age_from": "first_admission",
+      "age": null,
+      "traffic_timing": null,
+      "age_status": "TBD",
+      "timing_status": "TBD",
+      "promoted_by": [
+        "oracle",
+        "guards"
+      ],
+      "cleaner": "every_hop",
+      "promotion": "manual",
+      "scheduler": false
+    }
+  ],
+  "lattice": {
+    "v": "AZN-VAULT-LATTICE-1.0",
+    "primary": "online",
+    "secondary": "offline",
+    "tiebreak": "synced",
+    "offline_carriers": [
+      "photon_qr",
+      "sd_card",
+      "usb",
+      "nfc"
+    ],
+    "frame_hash": "117a3f130a23d1d10a1e8332a1bd3af66b3d3c28de2e9dd4121a72829f759379",
+    "cases": [
+      {
+        "id": "double",
+        "code": "LATTICE-DOUBLE"
+      },
+      {
+        "id": "sync-no-offline",
+        "code": "LATTICE-SYNC-NO-OFFLINE"
+      }
+    ]
+  }
+}

@@ -1,0 +1,111 @@
+{
+  "v": "AZN-CAP7-TABLE-1.0",
+  "author": "Aziel Eliab",
+  "license": "Apache-2.0",
+  "cap7_is_icann": false,
+  "public_icann": false,
+  "public_egress": false,
+  "count": 7,
+  "real_count": 4,
+  "decoy_count": 3,
+  "public_gateway_count": 2,
+  "entries": [
+    {
+      "label": "azgrid",
+      "mesh_name": "azgrid.aziel",
+      "alias": "azgrid.az",
+      "kind": "real",
+      "mirrors": "azieleliab.com",
+      "access": "public_gateway",
+      "resolves_to_hub": false,
+      "public_icann": false,
+      "public_egress": false,
+      "routed": false
+    },
+    {
+      "label": "azbooth",
+      "mesh_name": "azbooth.aziel",
+      "alias": "azbooth.az",
+      "kind": "decoy",
+      "mirrors": null,
+      "access": "public_gateway",
+      "resolves_to_hub": false,
+      "public_icann": false,
+      "public_egress": false,
+      "routed": false
+    },
+    {
+      "label": "azcloak",
+      "mesh_name": "azcloak.aziel",
+      "alias": "azcloak.az",
+      "kind": "real",
+      "mirrors": "godlock.uk",
+      "access": "pairing_and_azbrowser_flag",
+      "resolves_to_hub": false,
+      "public_icann": false,
+      "public_egress": false,
+      "routed": false
+    },
+    {
+      "label": "azvault",
+      "mesh_name": "azvault.aziel",
+      "alias": "azvault.az",
+      "kind": "real",
+      "mirrors": "azielcorpuslibrary.net",
+      "access": "pairing_and_azbrowser_flag",
+      "resolves_to_hub": false,
+      "public_icann": false,
+      "public_egress": false,
+      "routed": false
+    },
+    {
+      "label": "azshift",
+      "mesh_name": "azshift.aziel",
+      "alias": "azshift.az",
+      "kind": "real",
+      "mirrors": "hedidntjump.com",
+      "access": "pairing_and_azbrowser_flag",
+      "resolves_to_hub": false,
+      "public_icann": false,
+      "public_egress": false,
+      "routed": false
+    },
+    {
+      "label": "azflag",
+      "mesh_name": "azflag.aziel",
+      "alias": "azflag.az",
+      "kind": "decoy",
+      "mirrors": null,
+      "access": "pairing_and_azbrowser_flag",
+      "resolves_to_hub": false,
+      "public_icann": false,
+      "public_egress": false,
+      "routed": false
+    },
+    {
+      "label": "azstandby",
+      "mesh_name": "azstandby.aziel",
+      "alias": "azstandby.az",
+      "kind": "decoy",
+      "mirrors": null,
+      "access": "pairing_and_azbrowser_flag",
+      "resolves_to_hub": false,
+      "public_icann": false,
+      "public_egress": false,
+      "routed": false
+    }
+  ],
+  "per_node_aziel_slots": {
+    "reserved": [
+      "ae",
+      "corpus",
+      "godlock",
+      "hdj"
+    ],
+    "reserved_count": 4,
+    "user_claimable": 3,
+    "replaces_decoys": false,
+    "note": "Per-node .aziel slots stay a separate namespace. They do not replace azbooth, azflag, or azstandby."
+  },
+  "routed": false
+}

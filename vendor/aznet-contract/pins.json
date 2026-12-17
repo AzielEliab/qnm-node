@@ -1,0 +1,292 @@
+{
+  "v": "AZN-LOCAL-PINS-1.0",
+  "author": "Aziel Eliab",
+  "license": "Apache-2.0",
+  "approach": "AZ-LOCKSTEP-1.0",
+  "approach_file": "AzielEliab/aziel-runtime docs/LOCKSTEP.md",
+  "approach_sha": "2f916f747bcf273b84ae63cf449e6db530c449f6",
+  "imports_consumer_js": false,
+  "network": false,
+  "removes_features": false,
+  "union_only": true,
+  "local_pins_only": true,
+  "reviewed_anchor": "pins.json",
+  "repos": [
+    {
+      "repo": "AzielEliab/qnm-node",
+      "sha": "73c442fec0b106008f905777e62b9d7c8df6ec6a"
+    },
+    {
+      "repo": "AzielEliab/miragegrid",
+      "sha": "ee6a2b790ef6734cedaacf06538839f2c7bbedfa"
+    },
+    {
+      "repo": "AzielEliab/azbrowser",
+      "sha": "da254b7425872d9e7d585fd34d352a474b44fc5d"
+    },
+    {
+      "repo": "AzielEliab/azieltether",
+      "sha": "69cada3f614801ae317ef930c30d52d0e38c6e8f"
+    }
+  ],
+  "features": [
+    {
+      "id": "spine-wire",
+      "status": "required",
+      "marker": "AZN-SPINE-FRAME-1.0",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "node-manifest",
+      "status": "required",
+      "marker": "AZN-NODE-MANIFEST-1.0",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "identity-anchor",
+      "status": "required",
+      "marker": "ACT-RECEIPT-1.1",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "ack-received",
+      "status": "required",
+      "marker": "ack_level received",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "ack-verified",
+      "status": "required",
+      "marker": "ack_level verified",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "ack-stored",
+      "status": "required",
+      "marker": "ack_level stored",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "prev-hash",
+      "status": "required",
+      "marker": "prev_hash",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "cap7-not-icann",
+      "status": "required",
+      "marker": "cap7_is_icann",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "resolves-to-hub-false",
+      "status": "required",
+      "marker": "resolves_to_hub",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "confirm-required",
+      "status": "required",
+      "marker": "CONFIRM-REQUIRED",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "decryption-complete-false",
+      "status": "required",
+      "marker": "decryption_complete",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "bootstrap-one",
+      "status": "required",
+      "marker": "one bootstrap address",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "satellite-held",
+      "status": "required",
+      "marker": "paid satellite stays HELD",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "lockstep-approach",
+      "status": "required",
+      "marker": "AZ-LOCKSTEP-1.0",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "envelope-v2-cite",
+      "status": "required",
+      "marker": "FED-MESH-ENVELOPE-2",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "sealed-frame-cite",
+      "status": "required",
+      "marker": "AZRT-SEALED-FRAME-1.0",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "carriers-spec",
+      "status": "required",
+      "marker": "AZN-CARRIERS-1.0",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "carrier-d2d-nfc",
+      "status": "required",
+      "marker": "d2d_nfc",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "carrier-d2d-serial",
+      "status": "required",
+      "marker": "d2d_serial",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "carrier-sd-card",
+      "status": "required",
+      "marker": "sd_card",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "vault-layer",
+      "status": "required",
+      "marker": "AZN-VAULT-LAYER-1.0",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "vault-tier-timing-unset",
+      "status": "required",
+      "marker": "AZN-VAULT-TIER-TIMING-UNSET",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "vault-ark-mesh",
+      "status": "required",
+      "marker": "AZN-VAULT-ARK-MESH",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "lattice-double",
+      "status": "required",
+      "marker": "LATTICE-DOUBLE",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "lattice-sync-no-offline",
+      "status": "required",
+      "marker": "LATTICE-SYNC-NO-OFFLINE",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "cold-multi-shelf",
+      "status": "required",
+      "marker": "COLD-MULTI-SHELF",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "hash-aznet-rule",
+      "status": "required",
+      "marker": "sha256-sorted-canonical",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "hash-lumen-rule",
+      "status": "required",
+      "marker": "sha512-insertion-order",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "vault-delete-before-receipt",
+      "status": "required",
+      "marker": "AZN-VAULT-DELETE-BEFORE-RECEIPT",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "hash-linked-unsigned",
+      "status": "required",
+      "marker": "hash-linked, unsigned",
+      "repo": "AzielEliab/aznet"
+    },
+    {
+      "id": "qnm-spine-send",
+      "status": "gap",
+      "repo": "AzielEliab/qnm-node",
+      "note": "qnm-node at the pinned sha sends QNS-PACKET-1.0 wrapping FED-MESH-ENVELOPE-2. It does not send AZN-SPINE-FRAME-1.0. Missing wiring is reported here and is not deleted."
+    },
+    {
+      "id": "azbrowser-spine-frame",
+      "status": "gap",
+      "repo": "AzielEliab/azbrowser",
+      "note": "azbrowser at the pinned sha has docs/FED-MESH-BROWSER-1.0.md and no AZN-SPINE-FRAME-1.0 sender."
+    },
+    {
+      "id": "azieltether-spine-frame",
+      "status": "gap",
+      "repo": "AzielEliab/azieltether",
+      "note": "azieltether at the pinned sha has docs/COLD-SHELF-TETHER.md and no spine frame."
+    },
+    {
+      "id": "cap7-shuffle-resolves-to-hub",
+      "status": "gap",
+      "repo": "AzielEliab/miragegrid",
+      "note": "docs/CAP7-SHUFFLE-1.0.md and miragegrid/cap7_shuffle.py site_record line 431 still set resolves_to_hub from real. This contract pins false and does not edit those files."
+    },
+    {
+      "id": "vault-layer-not-imported",
+      "status": "gap",
+      "repo": "AzielEliab/aznet",
+      "note": "AZN-VAULT-LAYER-1.0 is an interface in this repo. Lumen custodial code is not imported. Status is NOT-READY. The gap is reported and is not deleted."
+    }
+  ],
+  "files": {
+    ".github/workflows/contract.yml": "478c7435a72632bd624a28717dfd94a34a3e02b3e3268ced4702fe958f4614bf",
+    "README.md": "8f9c195a2d1fac02bcc466a01bdd38a84917a0260952d7098655b8f559dafc41",
+    "bridge-forward.vector.json": "b34c2f1926717c4b0029f63c545767dee947cb928f5f1414bbe063458ba2598b",
+    "cap7-table.json": "ce4c868f637d173f7a27fc37cb9aea08e2afb64204ba60b76d475ef08185c262",
+    "cap7-table.md": "ee08929477d2b48d9b1aa195a3392ec4b4c358d48fe969572d0d9f737c930282",
+    "cap7-table.schema.json": "1baf03c6ca59076d123d716c1356d55d0ebac5ed9fbbfa8bbcd72531024c9379",
+    "carriers.md": "a9becdf7a003aa777feb2e66784afbc6c2b24adc42acc6588f1ce3e76086387c",
+    "drift-check.md": "13fff78c21f70f5ee3338baecf03879fc0e351282d8b1c208aecd04d1113182a",
+    "drift-check.mjs": "2056cb4d30ddb3c9a4092d1e97f405a94abe33edd8fcaa7447b0551bae3b9c93",
+    "l0-resolution.json": "3125e21423dea9eb0eae090eef7b4e0cf0b4200e190eed636d2fd7989e1c88fd",
+    "l0-resolution.md": "f92e3ac67fd70c034ab65c593e1ca4633515663aea9366bdc60915f7cf23eb5f",
+    "l0-resolution.schema.json": "b035f30ef1b8f8a77ba257f2f04b7c92610e1b9b388261e275e8422ef7a04cce",
+    "lib/spine.mjs": "505f564771881915e7fca4feab7e1d770f4894b1bb958b8f621c61e38233abee",
+    "lib/vault.mjs": "c843506db3654fad1b2eaf7bf26a8d68ba45a2a4de5b11f00292923ed8a524ce",
+    "node-manifest.example.json": "9d9ff49652ba98d06582e49a98021fa15a949c0be112e040c7ad3cd7d704d3e0",
+    "node-manifest.md": "f8f734ebe65b424cfaef56b58da38045b8ea9dc429a889ecb84d73fe72a6239c",
+    "node-manifest.schema.json": "433b0e4cc34de0dd038186c772385c99b4e602d88fefc2255363d25e9c6a7010",
+    "package.json": "c133e4e9aec2f563ff1e9f7ed88687aca0d395b773d70fde31fdf44cdab7c290",
+    "plane-p-ack.schema.json": "23a2c3c75e03336e6da7c7dbb19b4bae4c79cdc9fa3e24b52ae923609a6b9c5c",
+    "plane-p-ack.vector.json": "5b0192060c121b2e290a8674d02b32c8f6d2ea8b1514bf3f3fb49aaa545cc1a8",
+    "plane-p-frame.md": "473c344dcc488de5b1a92f04809c11a7539f118b740574111fe5b152ed14fdba",
+    "plane-p-frame.schema.json": "09d7482b7ae24392275a911ad597d179a88fa351ad649e1dedf99adb6999f1cc",
+    "plane-p-frame.vector.json": "82172a907de44ca2aff4c3cfe25f6f6497fef6a87751af536f957e66917a2dc1",
+    "receipt-envelope.md": "18830185c72368e41a96ea53e4c0bd5c616e3f4b390a1796505b498ff7c22a2b",
+    "receipt-envelope.schema.json": "7e23e83d92a5887cd1cc0ee816de52fbd6a043d630f297ac4267c2b91dd4309d",
+    "scope-confirm.json": "bd462a80af9c1fcca716699ab6e7dfafedbfa487c9263931b01ad8207f7475dc",
+    "scope-confirm.md": "3cdfac1ae2fd72334618e997ee2b89e0060744c8f035d24d0789cb1d228a82f3",
+    "scope-confirm.schema.json": "11ac5bb750c01f0cf84928192e8cd6d2e54fea3a3d948de5ca43543739dbfe63",
+    "strict_json.py": "ae7d93802576e2fc2ef08826710738041e49ab2ccb90f939e35e126b7d54e3d7",
+    "test/cap7-table.test.mjs": "72f725cb9ab325805044574cc1d39d88ebdb5976e636ca284e3a135c55e49875",
+    "test/carriers.test.mjs": "bbfd9e9a35b6805500c8395cf14a91bd0fa6432c8e23e0908970635768cf4a4a",
+    "test/drift-check.test.mjs": "30bce26fd54caaf14fc9788ab1e7e828286a6b156fb70cb330b86f84723d6cbc",
+    "test/helpers.mjs": "35722d4698a8f31ca12fced98f3956342a3e16fee695ccaf587cd5e23a007bb1",
+    "test/honesty.test.mjs": "7e8ab47e3b21bd0adea63e25b7d1805b95d5c5f20c2c7905b239a4fb3fea8ed6",
+    "test/l0-resolution.test.mjs": "c999f01a6b7ab5faa0fc537a4e65b5ffabff161e9d27e9569f83db76b486e152",
+    "test/node-manifest.test.mjs": "4375e1749efa6c1ab454e91bd9508fd2e86eba3cce81a3045b1f5e79804a45d6",
+    "test/plane-p-frame.test.mjs": "2ee0f6e97939ce75a6b47737dee0721168b511bc70804b78fdfbf95df7540ee6",
+    "test/receipt-envelope.test.mjs": "ec98d04f084499a00ee98f609049d8dfdfa69bca1b2b1bc6133fc798b6996a39",
+    "test/scope-confirm.test.mjs": "8df79c2fd5a0fced2401ca097d15190f2493556bdd48081df8e53a95807ffbc6",
+    "test/strict-json.test.mjs": "0ebc5c5e63ca0b4aa3933930115141025d4519c8c28352cbe2dd32b6a5fdecc4",
+    "test/vault-layer.test.mjs": "b8b8824583c40594372336a580261c5c4d036171726d07fdad670371044a9e26",
+    "vault-handoff.schema.json": "aa9d54448f76a9c698ae2babee1da207a2571df903ab5cd23ffa21431bb82a0f",
+    "vault-layer.md": "aa062866fccd8d789dab011b8b128b39e6c037f1ab5e252fe104e0f951df3ecc",
+    "vault-layer.vector.json": "17b4d3450effd2a1d769e5fcd3c5426c093f9c7b60e4920c74959dcaa6c6dae4",
+    "vault-receipt.schema.json": "6edca1d91fe800a14fd5262deaa8f217c3552321243fa3b972be32a4b4d7e662",
+    "vault-tier.schema.json": "c4750e863d605aed94e3290d670dc54b1547e971e61f830c015ab6c411736b5d"
+  }
+}

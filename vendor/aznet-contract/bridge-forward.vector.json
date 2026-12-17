@@ -1,0 +1,9 @@
+{
+  "v": "AZN-BRIDGE-FORWARD-1.0",
+  "author": "Aziel Eliab",
+  "license": "Apache-2.0",
+  "unheld_code": "BRIDGE-PREV-UNHELD",
+  "mismatch_code": "BRIDGE-PREV-MISMATCH",
+  "genesis_prev_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "note": "The pinned packet in plane-p-frame.vector.json uses the genesis prev. An empty chain holds that tip, so the hop may forward those same bytes. Any other prev on an empty chain is BRIDGE-PREV-UNHELD. A prev that is not the held tip is BRIDGE-PREV-MISMATCH. The hop returns the same bytes and does not accept the frame."
+}

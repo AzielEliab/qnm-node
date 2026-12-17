@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AzielEliab/aznet/contract/l0-resolution.schema.json",
+  "title": "AZN-L0-ORDER-1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "author", "order", "cap7_resolves_to_hub", "network"],
+  "properties": {
+    "v": { "const": "AZN-L0-ORDER-1.0" },
+    "author": { "const": "Aziel Eliab" },
+    "license": { "const": "Apache-2.0" },
+    "order": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "prefixItems": [
+        { "const": "aznet-sidenet" },
+        { "const": "hub-sites-fraggate" }
+      ]
+    },
+    "cap7_resolves_to_hub": { "const": false },
+    "network": { "const": false },
+    "implemented_in_aznet_sidenet": { "const": false }
+  }
+}

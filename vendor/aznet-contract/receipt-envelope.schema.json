@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AzielEliab/aznet/contract/receipt-envelope.schema.json",
+  "title": "AZN-SPINE-FRAME-1.0 receipt",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "kind", "handle", "public_key", "seq", "prev_hash", "payload_hash", "receipt_hash", "sig"],
+  "properties": {
+    "v": { "const": "AZN-SPINE-FRAME-1.0" },
+    "kind": { "const": "receipt" },
+    "handle": { "type": "string", "pattern": "^#[0-9A-HJKMNP-TV-Z]{11}$" },
+    "public_key": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+    "seq": { "type": "integer", "minimum": 1 },
+    "prev_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "payload_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "receipt_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "sig": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+  }
+}
