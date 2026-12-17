@@ -33,15 +33,20 @@
     "bearers": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["lan", "wifi", "bluetooth", "rf", "photon", "am", "fm", "xm", "satellite"],
+      "required": ["lan", "wifi", "bluetooth", "rf", "photon", "nfc", "serial", "usb", "sd", "am", "fm", "sat_rx", "xm", "satellite"],
       "properties": {
         "lan": { "const": false },
         "wifi": { "const": false },
         "bluetooth": { "const": false },
         "rf": { "const": false },
         "photon": { "const": false },
+        "nfc": { "const": false },
+        "serial": { "const": false },
+        "usb": { "const": false },
+        "sd": { "const": false },
         "am": { "const": false },
         "fm": { "const": false },
+        "sat_rx": { "const": false },
         "xm": { "const": false },
         "satellite": { "const": false }
       }

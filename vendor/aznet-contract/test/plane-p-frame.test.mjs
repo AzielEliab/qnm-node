@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -63,6 +64,32 @@ test("the ack vector matches the test seed and is accepted for that packet", () 
   const stored = acceptFrame(chain, ackVector.ack, { ...ALLOW, payload, expected_tip: GENESIS });
   assert.equal(stored.ok, true, stored.reason);
   assert.equal(stored.decryption_complete, false);
+  const py = spawnSync(
+    "python3",
+    [
+      "-c",
+      [
+        "import hashlib, json, sys",
+        "sys.path.insert(0, '.')",
+        "from aznet.names.codec import canonicalize",
+        "msg = json.loads(sys.stdin.read())",
+        "body = dict(msg['ack'])",
+        "body.pop('sig', None)",
+        "canon = canonicalize(body)",
+        "print(canon)",
+        "print(hashlib.sha256(canon.encode()).hexdigest())",
+      ].join("\n"),
+    ],
+    {
+      input: JSON.stringify({ ack: ackVector.ack }),
+      encoding: "utf8",
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+    },
+  );
+  assert.equal(py.status, 0, py.stderr);
+  const [pyCanon, pyHash] = py.stdout.trim().split("\n");
+  assert.equal(pyCanon, ackVector.canonical_utf8);
+  assert.equal(pyHash, ackVector.canonical_sha256);
 });
 
 test("pinned field order and bytes match a signature from the test seed", () => {

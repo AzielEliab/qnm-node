@@ -30,6 +30,14 @@ The contract pin is aznet `ec26b668a1e7c2fc47034864d4b0cd0b6d2e946c`
 (the hardening on PR 19). The carrier papers are aziel-runtime
 `52ccab1d6ccb3f87bafdb9a7b022425a2b6ba1ea`.
 
+Note 2026-12-17: the paragraph above stays as published. The current
+contract lock is aznet main `36ac7213535f4a566a34dd03f24abe53376bac90`
+after #19 (`73e07a723722b3d0098af087c3f66a0eab23fa21`) and #20
+(`36ac7213535f4a566a34dd03f24abe53376bac90`) merged. The carrier papers
+pin is unchanged. Cap-7 is not ICANN. `.az` stays the internal mesh
+suffix. `.aziel` stays the public index. Paid satellite and `xm_sdars`
+stay HELD. `decryption_complete` stays false.
+
 LAN TCP (`d2d_lan`) is the only implemented carrier. Wi-Fi and Wi-Fi
 Direct, Bluetooth (BLE GATT and RFCOMM), cellular RF, photon and QR,
 NFC tap, serial (UART, RS-232, USB-serial), USB file drop, SD card,

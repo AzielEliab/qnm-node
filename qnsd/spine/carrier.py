@@ -37,6 +37,52 @@ FLAGS = {
     "enforce_clean_error": True,
 }
 
+# AZN-CARRIERS-1.0 bearer names at aznet 36ac721. The legacy nine still
+# check. xm and satellite stay off.
+BEARERS = (
+    "lan",
+    "wifi",
+    "bluetooth",
+    "rf",
+    "photon",
+    "nfc",
+    "serial",
+    "usb",
+    "sd",
+    "am",
+    "fm",
+    "sat_rx",
+    "xm",
+    "satellite",
+)
+LEGACY_BEARERS = (
+    "lan",
+    "wifi",
+    "bluetooth",
+    "rf",
+    "photon",
+    "am",
+    "fm",
+    "xm",
+    "satellite",
+)
+CONTRACT_CARRIER_IDS = (
+    "d2d_lan",
+    "d2d_wifi",
+    "d2d_bluetooth",
+    "d2d_rf",
+    "d2d_photon",
+    "d2d_nfc",
+    "d2d_serial",
+    "usb_drop",
+    "sd_card",
+    "am",
+    "fm",
+    "sat_rx",
+    "xm_sdars",
+    "satellite_relay",
+)
+
 READY = "READY"
 NOT_READY = "NOT-READY"
 UNPROVEN = "UNPROVEN"
@@ -627,6 +673,7 @@ CATALOG: dict[str, dict[str, Any]] = {
             probe=probe_serial,
         ),
         _row(id="usb_file_drop", op="usb_file_drop", mtu=65536, transmit=True, modes=("file-drop",), framing="file-drop", probe=probe_usb_drop),
+        _row(id="usb_drop", op="usb_drop", mtu=65536, transmit=True, parent="usb_file_drop", modes=("file-drop",), framing="file-drop", probe=probe_usb_drop),
         _row(id="sd_card", op="sd_card", mtu=65536, transmit=True, parent="usb_file_drop", modes=("file-drop",), framing="file-drop", probe=probe_sd_card),
         _row(id="am", op="am", receive_only=True, transmit=False, parent="d2d_rf", probe=probe_sdr),
         _row(id="fm", op="fm", receive_only=True, transmit=False, parent="d2d_rf", probe=probe_sdr),
@@ -662,6 +709,7 @@ LOGGED_OPS = (
     "d2d_nfc",
     "d2d_serial",
     "usb_file_drop",
+    "usb_drop",
     "sd_card",
     "am",
     "fm",

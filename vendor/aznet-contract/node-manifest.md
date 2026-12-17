@@ -5,6 +5,8 @@
 
 A node manifest names one Ed25519 public key and the `#handle` derived from it. Bearers default off. `relay_opt_in` is false. Paid satellite stays HELD and `satellite_spend` is false. `decryption_complete` stays false. `dns` and `registers_tld` are false. `cap7_is_icann`, `public_icann`, and `public_egress` are false.
 
+Correction 2026-12-17: the paragraph above stays as published on main `73e07a723722b3d0098af087c3f66a0eab23fa21`. The current bearer names are `lan`, `wifi`, `bluetooth`, `rf`, `photon`, `nfc`, `serial`, `usb`, `sd`, `am`, `fm`, `sat_rx`, `xm`, and `satellite`. `am`, `fm`, and `sat_rx` are receive-only. `xm` and `satellite` stay off. A manifest written before those five carrier rows names the earlier 9: `lan`, `wifi`, `bluetooth`, `rf`, `photon`, `am`, `fm`, `xm`, and `satellite`. That exact set still checks, with `legacy_bearers` true. The five added names are absent on it, not on. Any other set is refused.
+
 ## Handle
 
 Same derivation as `aznet/names/codec.py` `handle_from_public` and `qnm/fedmesh/wire.py` `handle_from_pubkey` (qnm-node `73c442fec0b106008f905777e62b9d7c8df6ec6a`, lines 163–183):

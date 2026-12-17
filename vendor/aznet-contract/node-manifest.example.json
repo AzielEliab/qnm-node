@@ -10,8 +10,13 @@
     "bluetooth": false,
     "rf": false,
     "photon": false,
+    "nfc": false,
+    "serial": false,
+    "usb": false,
+    "sd": false,
     "am": false,
     "fm": false,
+    "sat_rx": false,
     "xm": false,
     "satellite": false
   },

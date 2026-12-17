@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AzielEliab/aznet/contract/vault-tier.schema.json",
+  "title": "AZN-VAULT-TIER-1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "author",
+    "license",
+    "id",
+    "order",
+    "age_from",
+    "age",
+    "traffic_timing",
+    "age_status",
+    "timing_status",
+    "promoted_by",
+    "cleaner",
+    "promotion",
+    "scheduler"
+  ],
+  "properties": {
+    "v": { "const": "AZN-VAULT-TIER-1.0" },
+    "author": { "const": "Aziel Eliab" },
+    "license": { "const": "Apache-2.0" },
+    "id": { "enum": ["first_layer", "midterm", "historical_master"] },
+    "order": { "type": "integer", "minimum": 0, "maximum": 2 },
+    "age_from": { "const": "first_admission" },
+    "age": { "type": "null" },
+    "traffic_timing": { "type": "null" },
+    "age_status": { "const": "TBD" },
+    "timing_status": { "const": "TBD" },
+    "promoted_by": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "prefixItems": [{ "const": "oracle" }, { "const": "guards" }],
+      "items": false
+    },
+    "cleaner": { "const": "every_hop" },
+    "promotion": { "const": "manual" },
+    "scheduler": { "const": false }
+  },
+  "oneOf": [
+    { "properties": { "id": { "const": "first_layer" }, "order": { "const": 0 } } },
+    { "properties": { "id": { "const": "midterm" }, "order": { "const": 1 } } },
+    { "properties": { "id": { "const": "historical_master" }, "order": { "const": 2 } } }
+  ]
+}

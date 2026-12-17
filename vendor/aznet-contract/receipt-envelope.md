@@ -25,6 +25,8 @@ The object covered by `sig` (`sig` itself excluded) is:
 
 `sig` is Ed25519 over those canonical bytes. The chain is hash-linked, sealed, and tamper-evident.
 
+Correction 2026-12-10: the previous sentence stays as first published on this page. The words sealed and tamper-evident in that sentence are withdrawn. The spine chain is hash-linked. A vault receipt is self-attested and hash-linked, unsigned. See [vault-layer.md](vault-layer.md).
+
 `payload_hash` is the hop-receipt field of that name (`qnsd/lan/receipts.py` lines 16–31 at qnm-node `73c442fec0b106008f905777e62b9d7c8df6ec6a`). Hop receipts chain `prev` per `packet_id` (`prev_for`, lines 63–68 and 107). This receipt follows the identity anchor instead: one sequence per handle. Those two chains are not the same bytes.
 
 Pinned bytes are in [plane-p-frame.vector.json](plane-p-frame.vector.json). The test seed is not a production key.

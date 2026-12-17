@@ -25,6 +25,7 @@ test("the pin reports gaps and does not remove features", () => {
     "azieltether-spine-frame",
     "cap7-shuffle-resolves-to-hub",
     "qnm-spine-send",
+    "vault-layer-not-imported",
   ]);
   assert.equal(pins.features.some((row) => row.status === "native"), false);
   assert.equal(pins.repos.length, 4);
@@ -61,7 +62,7 @@ test("a missing required marker is reported and the pin is left in place", () =>
   assert.equal(report.missing.some((row) => row.id === "spine-wire" && row.reason === "missing wiring"), true);
   assert.equal(report.removals.length, 0);
   assert.equal(JSON.stringify(pins), frozen);
-  assert.equal(report.gaps.length, 4);
+  assert.equal(report.gaps.length, 5);
 });
 
 test("a flipped cap7_is_icann fails closed", () => {

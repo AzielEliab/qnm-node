@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AzielEliab/aznet/contract/vault-receipt.schema.json",
+  "title": "AZN-VAULT-RECEIPT-1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "author",
+    "license",
+    "packet_hash",
+    "frame_hash",
+    "ack_hashes",
+    "tier",
+    "ciphertext_sha256",
+    "hashes",
+    "linkage",
+    "self_attested",
+    "attestation",
+    "decryption_complete",
+    "status",
+    "quarantine_durable",
+    "rehash",
+    "binding"
+  ],
+  "properties": {
+    "v": { "const": "AZN-VAULT-RECEIPT-1.0" },
+    "author": { "const": "Aziel Eliab" },
+    "license": { "const": "Apache-2.0" },
+    "packet_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "frame_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "ack_hashes": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+    },
+    "tier": { "enum": ["first_layer", "midterm", "historical_master"] },
+    "ciphertext_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "hashes": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "items": false,
+      "prefixItems": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "hex", "rule", "side"],
+          "properties": {
+            "name": { "const": "packet_hash" },
+            "hex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "rule": { "const": "sha256-sorted-canonical" },
+            "side": { "const": "aznet" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "hex", "rule", "side"],
+          "properties": {
+            "name": { "const": "frame_hash" },
+            "hex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "rule": { "const": "sha256-sorted-canonical" },
+            "side": { "const": "aznet" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "hex", "rule", "side"],
+          "properties": {
+            "name": { "const": "ack_hashes" },
+            "hex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "rule": { "const": "sha256-sorted-canonical" },
+            "side": { "const": "aznet" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "hex", "rule", "side"],
+          "properties": {
+            "name": { "const": "custodial" },
+            "hex": { "type": "string", "pattern": "^[0-9a-f]{128}$" },
+            "rule": { "const": "sha512-insertion-order" },
+            "side": { "const": "lumen" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "hex", "rule", "side"],
+          "properties": {
+            "name": { "const": "quarantine" },
+            "hex": { "type": "string", "pattern": "^[0-9a-f]{128}$" },
+            "rule": { "const": "sha512-insertion-order" },
+            "side": { "const": "lumen" }
+          }
+        }
+      ]
+    },
+    "linkage": { "const": "hash-linked, unsigned" },
+    "self_attested": { "const": true },
+    "attestation": { "const": "self" },
+    "decryption_complete": { "const": false },
+    "status": { "const": "NOT-READY" },
+    "quarantine_durable": { "const": false },
+    "rehash": { "const": false },
+    "binding": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

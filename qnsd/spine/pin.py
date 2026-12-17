@@ -20,9 +20,12 @@ D2D_DIR = REPO_ROOT / "vendor" / "aziel-runtime"
 CONTRACT_PIN_PATH = Path(__file__).resolve().parent / "contract_pin.json"
 D2D_PIN_PATH = Path(__file__).resolve().parent / "d2d_pin.json"
 
-CONTRACT_COMMIT = "ec26b668a1e7c2fc47034864d4b0cd0b6d2e946c"
-CONTRACT_TREE = "49e11b4fd2880f0bce4badd7ac63af23c096c7b8"
-CONTRACT_CONTENT = "6f4e905da1d6a9a473c2b056e973e8b94e3842e106933b46d58d8757eea5a58f"
+# 2026-12-17: pin moved to aznet main after #19 and #20 merged.
+# Earlier pin ec26b668 stays in the history of this file and in the
+# published runbook paragraph. It is not the current lock.
+CONTRACT_COMMIT = "36ac7213535f4a566a34dd03f24abe53376bac90"
+CONTRACT_TREE = "095bacba34be77fe9c94d7ebae5decaad40953fc"
+CONTRACT_CONTENT = "4ead6059f7644a84d8c307223efa504048e0ade7f0fe6b0910c3617391d53d12"
 
 D2D_COMMIT = "52ccab1d6ccb3f87bafdb9a7b022425a2b6ba1ea"
 D2D_CONTENT = "23cf63274775c19730f3fc606f2556d6aafb698123e0a055cbddbdc380cf0d99"

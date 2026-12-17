@@ -51,10 +51,37 @@ test("zero bootstrap addresses are refused", () => {
   assert.equal(checkManifest(broken).reason, "one bootstrap address is needed");
 });
 
+test("a manifest proxy, toJSON, getter, or symbol is refused", () => {
+  let calls = 0;
+  const withJson = structuredClone(manifest);
+  withJson.toJSON = () => {
+    calls += 1;
+    return manifest;
+  };
+  assert.equal(checkManifest(withJson).reason, "toJSON refused");
+  assert.equal(calls, 0);
+  const getter = structuredClone(manifest);
+  Object.defineProperty(getter, "relay_opt_in", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      return false;
+    },
+  });
+  assert.equal(checkManifest(getter).reason, "accessor refused");
+  const marked = structuredClone(manifest);
+  marked[Symbol.for("extra")] = 1;
+  assert.equal(checkManifest(marked).reason, "symbol key refused");
+  assert.equal(checkManifest(new Proxy(structuredClone(manifest), {})).reason, "proxy refused");
+});
+
 test("cap7_is_icann cannot be turned on", () => {
   const broken = structuredClone(manifest);
   broken.cap7_is_icann = true;
   assert.equal(checkManifest(broken).reason, "public icann and egress stay false");
+  const egress = structuredClone(manifest);
+  egress.public_egress = true;
+  assert.equal(checkManifest(egress).reason, "public icann and egress stay false");
 });
 
 test("decryption_complete cannot be turned on", () => {
@@ -73,4 +100,21 @@ test("a handle that does not match the key is refused", () => {
   const broken = structuredClone(manifest);
   broken.handle = "#D8W07NFGB68";
   assert.equal(checkManifest(broken).reason, "handle does not match the public key");
+});
+
+test("the earlier 9-bearer manifest still checks and any other set is refused", () => {
+  const current = checkManifest(manifest);
+  assert.equal(current.ok, true, current.reason);
+  assert.equal(current.legacy_bearers, false);
+  const legacy = structuredClone(manifest);
+  for (const name of ["nfc", "serial", "usb", "sd", "sat_rx"]) delete legacy.bearers[name];
+  const old = checkManifest(legacy);
+  assert.equal(old.ok, true, old.reason);
+  assert.equal(old.legacy_bearers, true);
+  assert.deepEqual(Object.keys(legacy.bearers).sort(), ["am", "bluetooth", "fm", "lan", "photon", "rf", "satellite", "wifi", "xm"]);
+  legacy.bearers.lan = true;
+  assert.equal(checkManifest(legacy).reason, "bearers default off");
+  const partial = structuredClone(manifest);
+  delete partial.bearers.nfc;
+  assert.equal(checkManifest(partial).reason, "bearer list refused");
 });

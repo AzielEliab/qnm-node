@@ -16,7 +16,9 @@ Nothing here turns a bearer on. Relay opt-in defaults off. One bootstrap address
 | Receipt envelope | [receipt-envelope.md](receipt-envelope.md) | [receipt-envelope.schema.json](receipt-envelope.schema.json) |
 | L0 order | [l0-resolution.md](l0-resolution.md) | [l0-resolution.schema.json](l0-resolution.schema.json) |
 | Plane P frame | [plane-p-frame.md](plane-p-frame.md) | [plane-p-frame.schema.json](plane-p-frame.schema.json) |
+| Carriers | [carriers.md](carriers.md) | draft text, no schema |
 | Scope and confirm | [scope-confirm.md](scope-confirm.md) | [scope-confirm.schema.json](scope-confirm.schema.json) |
+| Vault layer | [vault-layer.md](vault-layer.md) | [vault-handoff.schema.json](vault-handoff.schema.json), [vault-tier.schema.json](vault-tier.schema.json), [vault-receipt.schema.json](vault-receipt.schema.json) |
 | Drift check | [drift-check.md](drift-check.md) | [pins.json](pins.json) |
 
 Checks: `node --test contract/test/*.test.mjs` from the repo root, then `node contract/drift-check.mjs`. No network.

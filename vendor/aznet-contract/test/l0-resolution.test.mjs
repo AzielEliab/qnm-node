@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { canonicalBytes, resolveL0, sha256Hex } from "../lib/spine.mjs";
+import { canonicalBytes, keyFromSeed, resolveL0, sha256Hex, signBytes, verifyBytes } from "../lib/spine.mjs";
 
 const source = readFileSync(new URL("../lib/spine.mjs", import.meta.url), "utf8");
 
@@ -82,6 +82,13 @@ test("whitespace, non-ASCII, xn--, and non-strings are refused", () => {
     assert.equal(answer.receipt, undefined);
   }
   assert.equal(resolveL0({ sidenetAvailable: true, query: "azcloa\u212A" }).path, undefined);
+  for (const query of ["azcloa\u212A", "g\u0430rden.aziel", "\uFF47arden.aziel", "gar\u200bden.aziel", "\uFEFFgarden.aziel"]) {
+    const answer = resolveL0({ sidenetAvailable: false, query });
+    assert.notEqual(answer.path, "hub-sites-fraggate", JSON.stringify(query));
+    assert.notEqual(answer.used_fallback, true);
+    assert.notEqual(answer.cap7_resolves_to_hub, true);
+    assert.equal(answer.receipt, undefined);
+  }
   for (const input of [null, ["garden.aziel"], { query: ["garden.aziel"] }, { query: { toString() { throw new Error("boom"); } } }]) {
     const answer = resolveL0(input);
     assert.equal(answer.ok, false);
@@ -166,6 +173,23 @@ test("a throwing query is refused, and the label length stops at 63", () => {
   assert.equal(resolveL0({ sidenetAvailable: true, query: `${"a".repeat(62)}-` }).reason, "name refused");
   assert.equal(resolveL0({ sidenetAvailable: true, query: "azcloak", paired: "true" }).ok, false);
   assert.equal(resolveL0({ sidenetAvailable: true, query: "azcloak", paired: "true" }).reason, "pairing and azbrowser flag required");
+});
+
+test("the fallback receipt is hash-linked and unsigned, and a caller hook can be checked", () => {
+  const plain = resolveL0({ sidenetAvailable: false, query: "garden.aziel" });
+  assert.equal(plain.receipt.linkage, "hash-linked, unsigned");
+  assert.equal(plain.receipt.hook_sig, undefined);
+  const key = keyFromSeed(Buffer.alloc(32, 9));
+  const hooked = resolveL0({
+    sidenetAvailable: false,
+    query: "garden.aziel",
+    sign: (bytes) => signBytes(key.privateKey, bytes),
+  });
+  assert.equal(hooked.receipt.linkage, "hash-linked, unsigned");
+  assert.equal(
+    verifyBytes(key.raw, canonicalBytes(hooked.receipt.four_field), hooked.receipt.hook_sig),
+    true,
+  );
 });
 
 test("the same inputs always return the same path", () => {

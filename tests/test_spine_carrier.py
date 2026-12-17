@@ -100,7 +100,7 @@ def test_hardware_arms_and_absence_refuses() -> None:
     sd = open_carrier("sd_card", probe=lambda: True).honesty()
     usb = open_carrier("usb_file_drop", probe=lambda: True).honesty()
     assert sd["framing"] == usb["framing"] == "file-drop"
-    assert set(file_drop_ids()) == {"usb_file_drop", "sd_card"}
+    assert set(file_drop_ids()) == {"usb_file_drop", "usb_drop", "sd_card"}
 
 
 def test_l0_refuses_numeric_aliases_and_cap7_names() -> None:

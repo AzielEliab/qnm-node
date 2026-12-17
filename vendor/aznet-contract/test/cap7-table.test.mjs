@@ -202,6 +202,35 @@ test("cap7_is_icann and a row public flag are refused", () => {
   const row = structuredClone(table);
   row.entries[0].public_icann = true;
   assert.equal(checkCap7(row).reason, "public icann and egress stay false");
+  const tableFlag = structuredClone(table);
+  tableFlag.public_icann = true;
+  assert.equal(checkCap7(tableFlag).reason, "public icann and egress stay false");
+  const egress = structuredClone(table);
+  egress.public_egress = true;
+  assert.equal(checkCap7(egress).reason, "public icann and egress stay false");
+  const extraIndex = structuredClone(table);
+  extraIndex.entries.extra = true;
+  assert.equal(checkCap7(extraIndex).reason, "unknown key");
+  const nested = structuredClone(table);
+  nested.per_node_aziel_slots.reserved = [["ae"], ["corpus"], ["godlock"], ["hdj"]];
+  assert.equal(checkCap7(nested).reason, "4 reserved slots");
+});
+
+test("an own __proto__ key does not change the prototype", () => {
+  const protoBefore = Object.getPrototypeOf({});
+  const row = structuredClone(table);
+  Object.defineProperty(row.entries[0], "__proto__", {
+    enumerable: true,
+    configurable: true,
+    writable: true,
+    value: { admin: true },
+  });
+  assert.equal(Object.getPrototypeOf(row.entries[0]), Object.prototype);
+  const result = checkCap7(row);
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "unknown key");
+  assert.equal(Object.getPrototypeOf({}), protoBefore);
+  assert.equal({}.admin, undefined);
 });
 
 test("a true resolves_to_hub is refused", () => {

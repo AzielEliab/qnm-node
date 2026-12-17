@@ -7,7 +7,7 @@ import re
 
 import qnm  # noqa: F401
 
-from qnsd.spine.carrier import CATALOG
+from qnsd.spine.carrier import BEARERS, CATALOG, CONTRACT_CARRIER_IDS, LEGACY_BEARERS
 from qnsd.spine.pin import (
     CONTRACT_COMMIT,
     CONTRACT_CONTENT,
@@ -93,3 +93,14 @@ def test_logged_carrier_rows_are_registered() -> None:
     assert "sd_card" in CATALOG
     pin = json.loads(D2D_PIN_PATH.read_text(encoding="utf-8"))
     assert pin["commit"] == D2D_COMMIT
+    missing_contract = sorted(set(CONTRACT_CARRIER_IDS) - set(CATALOG))
+    assert missing_contract == []
+    manifest = json.loads((CONTRACT_DIR / "node-manifest.example.json").read_text(encoding="utf-8"))
+    assert tuple(sorted(manifest["bearers"])) == tuple(sorted(BEARERS))
+    assert all(value is False for value in manifest["bearers"].values())
+    assert set(LEGACY_BEARERS) < set(BEARERS)
+    assert "plc" not in BEARERS
+    held = CATALOG["xm_sdars"]
+    relay = CATALOG["satellite_relay"]
+    assert held["held"] is True and held["enabled"] is False and held["transmit"] is False
+    assert relay["held"] is True and relay["enabled"] is False and relay["transmit"] is False

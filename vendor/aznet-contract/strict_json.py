@@ -10,6 +10,8 @@ License: Apache-2.0
 
 from __future__ import annotations
 
+import unicodedata
+
 SAFE_INT = 9007199254740991
 
 
@@ -164,6 +166,7 @@ def parse_strict(text: str):
         nonlocal index
         index += 1
         obj: dict = {}
+        folded_keys: set[str] = set()
         skip()
         if index < len(source) and source[index] == "}":
             index += 1
@@ -173,8 +176,10 @@ def parse_strict(text: str):
             if index >= len(source) or source[index] != '"':
                 raise StrictJsonError("MALFORMED_JSON", "malformed json")
             key = parse_string()
-            if key in obj:
+            folded = unicodedata.normalize("NFKC", key)
+            if key in obj or folded in folded_keys:
                 raise StrictJsonError("DUPLICATE_JSON_KEY", "duplicate json key")
+            folded_keys.add(folded)
             skip()
             if index >= len(source) or source[index] != ":":
                 raise StrictJsonError("MALFORMED_JSON", "malformed json")
