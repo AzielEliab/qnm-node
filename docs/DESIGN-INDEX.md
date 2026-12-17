@@ -45,3 +45,10 @@ Cellular / Wi-Fi / BT / GNSS / NFC stamp **LIVE | ABSENT | REFUSED**
 from real OS probes. Camera/emitter stays HOOK-PENDING. Public
 receipts stay no user/geo. Plane C USB airgap requires operator
 offline-verify/attest before LIVE.
+
+## Addition 2026-12-17
+
+[HANDOFF-CARRIERS-1.0](./HANDOFF-CARRIERS-1.0.md) is the zero-drop
+handoff: 74-byte chunks, systematic fountain repair, and a copy that
+stays until a hash-bound and signer-bound stored ack. New carrier rows
+stay NOT-READY. `xm_sdars` and `satellite_relay` stay HELD.

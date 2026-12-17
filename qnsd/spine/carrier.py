@@ -164,19 +164,38 @@ def join_chunks(chunks: list[bytes]) -> bytes:
     return b"".join(rows)
 
 
+SERIAL_MAX = 65536
+
+
 def serial_frame(payload: bytes) -> bytes:
-    """Length plus SHA-256, then the raw spine frame bytes."""
-    digest = hashlib.sha256(payload).digest()
-    return len(payload).to_bytes(4, "big") + digest + payload
+    """Length, then the raw frame, then SHA-256 of those bytes.
+
+    Field order matches AZN-CARRIERS-1.0: ``length``, frame, ``frame_hash``.
+    ``N`` above 65536 is oversize.
+    """
+    if not isinstance(payload, (bytes, bytearray)):
+        raise CarrierError("CARRIER-BYTES", "carrier moves bytes only")
+    raw = bytes(payload)
+    if len(raw) > SERIAL_MAX:
+        raise CarrierError("CARRIER-FRAMING", "serial frame oversize")
+    return len(raw).to_bytes(4, "big") + raw + hashlib.sha256(raw).digest()
 
 
 def serial_unframe(blob: bytes) -> bytes:
-    if len(blob) < 36:
+    if not isinstance(blob, (bytes, bytearray)):
         raise CarrierError("CARRIER-FRAMING", "serial frame short")
-    length = int.from_bytes(blob[:4], "big")
-    digest = blob[4:36]
-    payload = blob[36:]
-    if len(payload) != length or hashlib.sha256(payload).digest() != digest:
+    data = bytes(blob)
+    if len(data) < 36:
+        raise CarrierError("CARRIER-FRAMING", "serial frame short")
+    length = int.from_bytes(data[:4], "big")
+    if length > SERIAL_MAX:
+        raise CarrierError("CARRIER-FRAMING", "serial frame oversize")
+    need = 4 + length + 32
+    if len(data) != need:
+        raise CarrierError("CARRIER-FRAMING", "serial frame length refused")
+    payload = data[4 : 4 + length]
+    digest = data[4 + length : need]
+    if hashlib.sha256(payload).digest() != digest:
         raise CarrierError("CARRIER-FRAMING", "serial hash refused")
     return payload
 
@@ -343,6 +362,13 @@ class Carrier:
         except ValueError:
             return False
 
+    def _row_held(self) -> bool:
+        """Catalog HELD survives a runtime flip of the instance flags."""
+        spec = CATALOG.get(self.id)
+        if spec is not None and spec.get("held"):
+            return True
+        return bool(self.held)
+
     def readiness(self) -> str:
         if not (self.id == "d2d_lan" and self.implemented):
             return NOT_READY
@@ -372,19 +398,22 @@ class Carrier:
         return READY
 
     def honesty(self) -> dict[str, Any]:
+        held = self._row_held()
         present = bool(self.probe()) if self.probe else False
         if self.id == "d2d_lan":
             present = True
-        row = _honesty(present=present, held=self.held, enabled=self.enabled)
+        if held:
+            present = False
+        row = _honesty(present=present, held=held, enabled=False if held else self.enabled)
         row.update(
             {
                 "id": self.id,
                 "op": self.op,
                 "mtu": self.mtu,
-                "readiness": self.readiness(),
+                "readiness": NOT_READY if held else self.readiness(),
                 "receive_only": self.receive_only,
-                "transmit": False if self.held or self.receive_only else self.transmit,
-                "held": self.held,
+                "transmit": False if held or self.receive_only else self.transmit,
+                "held": held,
                 "spend": False,
                 "sku": False,
                 "decryption_complete": False,
@@ -394,18 +423,19 @@ class Carrier:
                 "implemented": self.implemented,
             }
         )
-        if self.held:
+        if held:
             row["enabled"] = False
             row["live"] = False
             row["transmit"] = False
             row["spend"] = False
             row["sku"] = False
+            row["readiness"] = NOT_READY
         return row
 
     def send(self, payload: bytes) -> None:
         if not isinstance(payload, (bytes, bytearray)):
             raise CarrierError("CARRIER-BYTES", "carrier moves bytes only")
-        if self.held and FLAGS["enforce_held"]:
+        if self._row_held() and FLAGS["enforce_held"]:
             raise CarrierError(
                 CARRIER_HELD,
                 "paid path stays HELD",
@@ -432,7 +462,7 @@ class Carrier:
         self._buf.extend(bytes(payload))
 
     def recv(self) -> bytes:
-        if self.held and FLAGS["enforce_held"]:
+        if self._row_held() and FLAGS["enforce_held"]:
             raise CarrierError(CARRIER_HELD, "paid path stays HELD", enabled=False, live=False, transmit=False)
         if self._hardware_absent():
             raise CarrierError(ABSENT, "hardware absent")

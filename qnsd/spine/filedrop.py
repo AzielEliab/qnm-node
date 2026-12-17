@@ -16,6 +16,8 @@ FILE_DROP_KEYS = ("count", "file_hash", "v")
 FILE_DROP_WIRE = "AZN-FILE-DROP-1.0"
 FILE_DROP_MAX = 64
 FRAME_MAX = 65536
+# AZN-CARRIERS-1.0: the file is at most 1 MiB (2**20 bytes).
+FILE_DROP_BYTES = 1 << 20
 
 
 def _closed(reason: str, code: str) -> dict[str, Any]:
@@ -55,6 +57,8 @@ def read_file_drop(raw: bytes) -> dict[str, Any]:
     if not isinstance(raw, (bytes, bytearray)):
         return _closed("frame json refused", "MALFORMED_JSON")
     data = bytes(raw)
+    if len(data) > FILE_DROP_BYTES:
+        return _closed("file drop oversize", "FILE-DROP-OVERSIZE")
     nl = data.find(b"\n")
     if nl < 0:
         return _closed("file drop header refused", "FILE-DROP-HEADER")
