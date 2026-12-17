@@ -406,3 +406,13 @@ python -m pytest -o addopts= -q tests/test_lan_two_host.py
 
 BLE, NAT traversal, optical links, adaptive multipath, and RF bands
 are out of this phase. Do not treat a green CI run as this procedure.
+
+## Addition 2026-12-17
+
+UDP multicast discovery sits beside the LAN-TCP path. The group is the
+numeric address `239.192.42.1` and the port is `47891`. A name, including
+a `.az` name, is refused before any system resolver call. `AI_NUMERICHOST`
+is the only lookup used for that group. Public and ICANN targets stay
+refused. A beacon is presence and a tip hash. Discovery does not set
+readiness to READY, does not set `live`, and is not a two-host proof.
+
