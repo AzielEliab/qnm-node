@@ -281,6 +281,16 @@ def test_serial_framing_and_shared_chunking() -> None:
         assert exc.code == "CARRIER-FRAMING"
     else:
         raise AssertionError("oversize serial frame was accepted")
+    over = b"y" * 65537
+    over_digest = hashlib.sha256(over).digest()
+    over_blob = len(over).to_bytes(4, "big") + over + over_digest
+    try:
+        serial_unframe(over_blob)
+    except CarrierError as exc:
+        assert exc.code == "CARRIER-FRAMING"
+        assert "oversize" in exc.detail
+    else:
+        raise AssertionError("serial length above 65536 was accepted")
     for mtu in (180, 256):
         assert join_chunks(chunk_bytes(payload, mtu)) == payload
 
