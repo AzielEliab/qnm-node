@@ -10,16 +10,23 @@ import qnm  # noqa: F401
 
 from qnsd.spine.codec import GENESIS, canonical_bytes, key_from_seed
 from qnsd.spine.frame import emit_ack, emit_packet, frame_hash
+from qnsd.spine.carrier import CarrierError
 from qnsd.spine.handoff import (
     CHUNK_HEADER_LEN,
+    CHUNK_MAGIC,
+    FOUNTAIN_MAGIC,
+    MAX_ASSEMBLIES,
+    MAX_SYMBOL_SIZE,
     MIN_CHUNK_MTU,
     QR_SYMBOL_MAX,
+    SERIAL_FRAME_MAX,
     FountainDecoder,
     FountainEncoder,
     Handoff,
     SeenSet,
     chunk_frame,
     unpack_chunk,
+    unpack_fountain,
 )
 
 
@@ -156,9 +163,16 @@ def test_resume_on_another_carrier_by_chunk_index() -> None:
     assert hashlib.sha256(finished["frame"]).digest() == hashlib.sha256(wire).digest()
     assert sender.status(digest)["delivered"] is False
     assert sender.status(digest)["carriers"] == ["d2d_lan", "d2d_photon"]
-    duplicate = receiver.ingest(first["chunks"][0])
-    assert duplicate["deduped"] is True
-    assert duplicate["delivered"] is False
+    pinned = sender.emit_chunks(digest, 120, carrier_id="d2d_rf")
+    assert pinned["ok"] is False
+    assert pinned["code"] == "CARRIER-MTU"
+    assert sender.status(digest)["carriers"] == ["d2d_lan", "d2d_photon"]
+    replay = None
+    for blob in first["chunks"][:2] + second["chunks"]:
+        replay = receiver.ingest(blob)
+        assert replay["delivered"] is False
+        assert replay.get("code") != "CHUNK-CONFLICT"
+    assert replay is not None and replay["deduped"] is True
 
 
 def test_same_index_with_a_different_chunk_hash_is_refused() -> None:
@@ -278,3 +292,242 @@ def test_operator_drop_does_not_claim_delivery() -> None:
     assert late["ack_ok"] is True
     assert late["delivered"] is False
     assert handoff.status(digest)["delivered"] is False
+
+
+def test_bytes_checks_refuse_an_int_before_allocation() -> None:
+    huge = 10**8
+    for call in (
+        lambda: chunk_frame(huge, 75),
+        lambda: unpack_chunk(huge),
+        lambda: unpack_fountain(huge),
+        lambda: FountainEncoder(huge),
+    ):
+        with pytest.raises(CarrierError) as caught:
+            call()
+        assert caught.value.code == "CARRIER-BYTES"
+    decoder = FountainDecoder()
+    added = decoder.add(huge)
+    assert added["code"] == "CARRIER-BYTES"
+    assert added["delivered"] is False
+    refused = Handoff().ingest(huge)
+    assert refused["code"] == "CARRIER-BYTES"
+    assert refused["delivered"] is False
+
+
+def test_chunk_hash_and_reassembled_wire_hash_are_enforced() -> None:
+    _packet_body, wire, digest = _packet()
+    sender = Handoff()
+    sender.submit(wire)
+    chunks = sender.emit_chunks(digest, 90)["chunks"]
+    tampered = bytearray(chunks[0])
+    tampered[40] ^= 0x01
+    with pytest.raises(CarrierError) as caught:
+        unpack_chunk(bytes(tampered))
+    assert caught.value.code == "CHUNK-HASH"
+    forged = []
+    for blob in chunks:
+        raw = bytearray(blob)
+        raw[8:40] = b"\xab" * 32
+        forged.append(bytes(raw))
+    receiver = Handoff()
+    last = None
+    for blob in forged:
+        last = receiver.ingest(blob)
+    assert last is not None
+    assert last["ok"] is False
+    assert last["code"] == "CHUNK-HASH"
+    assert last["delivered"] is False
+    assert receiver._assemblies == {}
+
+
+def test_symbol_hash_and_decoder_wire_hash_are_enforced() -> None:
+    frame = b"x" * 40
+    encoder = FountainEncoder(frame)
+    assert encoder.k > 1
+    symbol = bytearray(encoder.symbol(0))
+    symbol[46] ^= 0x01
+    with pytest.raises(CarrierError) as caught:
+        unpack_fountain(bytes(symbol))
+    assert caught.value.code == "FOUNTAIN-HASH"
+    decoder = FountainDecoder()
+    first = decoder.add(encoder.symbol(0))
+    assert first["ok"] is True
+    assert first["complete"] is False
+    other = bytearray(encoder.symbol(1))
+    other[14:46] = b"\xcd" * 32
+    mismatched = decoder.add(bytes(other))
+    assert mismatched["code"] == "FOUNTAIN-HEADER"
+    assert mismatched["delivered"] is False
+    assert decoder.recovered is None
+    assert decoder.wire_hash == encoder.wire_hash
+
+
+def test_ack_binds_payload_hash_and_destination_handle() -> None:
+    packet, wire, digest = _packet()
+    handoff = Handoff()
+    handoff.submit(wire)
+    sender = key_from_seed(b"\x31" * 32)
+    receiver = key_from_seed(b"\x32" * 32)
+    wrong_payload = emit_ack(
+        receiver[0],
+        src_handle=receiver[3],
+        dst_handle=sender[3],
+        public_key=receiver[2],
+        seq=1,
+        prev_hash=GENESIS,
+        payload_hash_hex="cd" * 32,
+        packet_id=digest,
+        ack_level="stored",
+    )
+    refused = handoff.accept_ack(wrong_payload)
+    assert refused["code"] == "ACK-HASH"
+    assert refused["delivered"] is False
+    other = key_from_seed(b"\x41" * 32)
+    wrong_dst = emit_ack(
+        receiver[0],
+        src_handle=receiver[3],
+        dst_handle=other[3],
+        public_key=receiver[2],
+        seq=1,
+        prev_hash=GENESIS,
+        payload_hash_hex=packet["payload_hash"],
+        packet_id=digest,
+        ack_level="stored",
+    )
+    missed = handoff.accept_ack(wrong_dst)
+    assert missed["code"] == "ACK-SIGNER"
+    assert missed["delivered"] is False
+    assert handoff.status(digest)["delivered"] is False
+    assert handoff.status(digest)["copy_held"] is True
+
+
+def test_indexes_and_esis_are_validated_before_mutation() -> None:
+    _packet_body, wire, digest = _packet()
+    handoff = Handoff()
+    handoff.submit(wire)
+    refused = handoff.note_progress(digest, [0, -1])
+    assert refused["code"] == "CHUNK-HEADER"
+    assert handoff.status(digest)["indexes_done"] == []
+    refused_type = handoff.note_progress(digest, 0)  # type: ignore[arg-type]
+    assert refused_type["code"] == "CHUNK-HEADER"
+    assert handoff.status(digest)["indexes_done"] == []
+    symbols = handoff.fountain_symbols(digest, [0, -1])
+    assert symbols["code"] == "FOUNTAIN-HEADER"
+    assert "symbols" not in symbols
+    handoff.drop(digest)
+    progressed = handoff.note_progress(digest, [0])
+    assert progressed["ok"] is False
+    assert handoff.status(digest)["indexes_done"] == []
+
+
+def test_delivery_stops_emission_and_survives_drop() -> None:
+    packet, wire, digest = _packet()
+    handoff = Handoff()
+    handoff.submit(wire)
+    assert handoff.accept_ack(_ack(packet, digest, "stored"))["delivered"] is True
+    emitted = handoff.emit_chunks(digest, 96, carrier_id="d2d_lan")
+    assert emitted["code"] == "HANDOFF-DELIVERED"
+    assert emitted["delivered"] is True
+    assert emitted["copy_held"] is False
+    assert "chunks" not in emitted
+    repair = handoff.fountain_symbols(digest, [0])
+    assert repair["code"] == "HANDOFF-DELIVERED"
+    assert repair["delivered"] is True
+    assert repair["copy_held"] is False
+    dropped = handoff.drop(digest)
+    assert dropped["delivered"] is True
+    assert dropped["copy_held"] is False
+    assert handoff.status(digest)["delivered"] is True
+
+
+def test_fountain_hash_failure_does_not_poison_the_decoder() -> None:
+    frame = b"abc"
+    encoder = FountainEncoder(frame)
+    bad = bytearray(encoder.symbol(0))
+    bad[12:14] = (encoder.pad + 1).to_bytes(2, "big")
+    decoder = FountainDecoder()
+    failed = decoder.add(bytes(bad))
+    assert failed["code"] == "FOUNTAIN-HASH"
+    assert decoder.recovered is None
+    assert decoder.wire_hash is None
+    recovered = None
+    for esi in range(encoder.k):
+        recovered = decoder.add(encoder.symbol(esi))
+    assert recovered is not None and recovered["complete"] is True
+    assert recovered["frame"] == frame
+    assert recovered["delivered"] is False
+
+
+def test_slice_sum_and_fountain_bounds_and_assembly_cap() -> None:
+    data = b"q" * 1024
+    symbol_hash = hashlib.sha256(data).digest()
+    wide = (
+        FOUNTAIN_MAGIC
+        + (0).to_bytes(4, "big")
+        + (100).to_bytes(2, "big")
+        + MAX_SYMBOL_SIZE.to_bytes(2, "big")
+        + (0).to_bytes(2, "big")
+        + (b"\x11" * 32)
+        + symbol_hash
+        + data
+    )
+    assert 100 * MAX_SYMBOL_SIZE > SERIAL_FRAME_MAX
+    with pytest.raises(CarrierError) as caught:
+        unpack_fountain(wide)
+    assert caught.value.code == "FOUNTAIN-HEADER"
+    oversized = b"z" * (MAX_SYMBOL_SIZE + 1)
+    fat = (
+        FOUNTAIN_MAGIC
+        + (0).to_bytes(4, "big")
+        + (1).to_bytes(2, "big")
+        + len(oversized).to_bytes(2, "big")
+        + (0).to_bytes(2, "big")
+        + (b"\x22" * 32)
+        + hashlib.sha256(oversized).digest()
+        + oversized
+    )
+    with pytest.raises(CarrierError) as caught:
+        unpack_fountain(fat)
+    assert caught.value.code == "FOUNTAIN-HEADER"
+
+    def _one(index: int, total: int, wire_hash: bytes, sl: bytes) -> bytes:
+        return (
+            CHUNK_MAGIC
+            + index.to_bytes(2, "big")
+            + total.to_bytes(2, "big")
+            + wire_hash
+            + hashlib.sha256(sl).digest()
+            + len(sl).to_bytes(2, "big")
+            + sl
+        )
+
+    wire_hash = b"\x33" * 32
+    receiver = Handoff()
+    first = receiver.ingest(_one(0, 2, wire_hash, b"a" * 40000))
+    assert first["complete"] is False
+    second = receiver.ingest(_one(1, 2, wire_hash, b"b" * 40000))
+    assert second["code"] == "CARRIER-MTU"
+    assert second["delivered"] is False
+    assert receiver._assemblies == {}
+    restarted = receiver.ingest(_one(0, 1, wire_hash, b"z"))
+    assert restarted.get("code") != "CHUNK-CONFLICT"
+
+    capped = Handoff()
+    holders = []
+    for n in range(MAX_ASSEMBLIES + 1):
+        raw = b"ab" + n.to_bytes(2, "big")
+        chunks = chunk_frame(raw, 76)
+        holders.append(chunks)
+        got = capped.ingest(chunks[0])
+        assert got["ok"] is True and got["complete"] is False
+    tail = capped.ingest(holders[0][1])
+    assert tail["ok"] is True
+    assert tail["complete"] is False
+    assert len(capped._assemblies) <= MAX_ASSEMBLIES
+
+
+def test_seen_set_bound_zero_inserts_nothing() -> None:
+    seen = SeenSet(bound=0, ttl=86400, clock=lambda: 1)
+    assert seen.add("ab" * 32) is False
+    assert seen.hit("ab" * 32) is False
+    assert seen.add("cd" * 32) is False

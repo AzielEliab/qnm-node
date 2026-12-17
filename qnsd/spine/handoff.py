@@ -18,6 +18,7 @@ License: Apache-2.0
 from __future__ import annotations
 
 import hashlib
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -37,6 +38,17 @@ SEEN_TTL = 86400
 SYMBOL_SIZE = 32
 FOUNTAIN_HEADER_LEN = 78
 MAX_SOURCE_SYMBOLS = 2048
+MAX_SYMBOL_SIZE = 1024
+MAX_ASSEMBLIES = 64
+MAX_FOUNTAINS = 64
+MAX_RECOVERED = 64
+
+
+def _as_bytes(blob: Any) -> bytes:
+    """Refuse an int before ``bytes(n)`` allocates ``n`` zero bytes."""
+    if not isinstance(blob, (bytes, bytearray)):
+        raise CarrierError("CARRIER-BYTES", "carrier moves bytes only")
+    return bytes(blob)
 
 
 def _closed(code: str, reason: str, **extra: Any) -> dict[str, Any]:
@@ -85,7 +97,7 @@ def chunk_frame(frame: bytes, mtu: int) -> list[bytes]:
     """
     if isinstance(mtu, bool) or not isinstance(mtu, int) or mtu < CHUNK_HEADER_LEN:
         raise CarrierError("CARRIER-MTU", "mtu cannot carry the chunk header")
-    raw = bytes(frame)
+    raw = _as_bytes(frame)
     if len(raw) > SERIAL_FRAME_MAX:
         raise CarrierError("CARRIER-MTU", "frame exceeds 65536 bytes")
     if raw and mtu < MIN_CHUNK_MTU:
@@ -117,7 +129,9 @@ def chunk_frame(frame: bytes, mtu: int) -> list[bytes]:
 
 def unpack_chunk(blob: bytes) -> dict[str, Any]:
     """Return one chunk. A bad header or a bad slice hash is a refusal."""
-    data = bytes(blob)
+    data = _as_bytes(blob)
+    if len(data) > CHUNK_HEADER_LEN + SERIAL_FRAME_MAX:
+        raise CarrierError("CARRIER-MTU", "chunk oversize")
     if len(data) < CHUNK_HEADER_LEN or not data.startswith(CHUNK_MAGIC):
         raise CarrierError("CHUNK-HEADER", "chunk header refused")
     index = int.from_bytes(data[4:6], "big")
@@ -172,9 +186,9 @@ class FountainEncoder:
     """Systematic fountain encoder over the raw frame bytes."""
 
     def __init__(self, frame: bytes, *, symbol_size: int = SYMBOL_SIZE) -> None:
-        if isinstance(symbol_size, bool) or not isinstance(symbol_size, int) or symbol_size < 1 or symbol_size > 1024:
+        if isinstance(symbol_size, bool) or not isinstance(symbol_size, int) or symbol_size < 1 or symbol_size > MAX_SYMBOL_SIZE:
             raise CarrierError("FOUNTAIN-HEADER", "symbol size refused")
-        self.frame = bytes(frame)
+        self.frame = _as_bytes(frame)
         self.symbol_size = symbol_size
         self.wire_hash = hashlib.sha256(self.frame).digest()
         pad = (-len(self.frame)) % symbol_size
@@ -207,7 +221,9 @@ class FountainEncoder:
 
 
 def unpack_fountain(blob: bytes) -> dict[str, Any]:
-    data = bytes(blob)
+    data = _as_bytes(blob)
+    if len(data) > FOUNTAIN_HEADER_LEN + MAX_SYMBOL_SIZE:
+        raise CarrierError("FOUNTAIN-HEADER", "symbol size refused")
     if len(data) < FOUNTAIN_HEADER_LEN or not data.startswith(FOUNTAIN_MAGIC):
         raise CarrierError("FOUNTAIN-HEADER", "fountain header refused")
     esi = int.from_bytes(data[4:8], "big")
@@ -217,8 +233,13 @@ def unpack_fountain(blob: bytes) -> dict[str, Any]:
     wire_hash = data[14:46]
     symbol_hash = data[46:78]
     payload = data[78:]
-    if count < 1 or count > MAX_SOURCE_SYMBOLS or symbol_size < 1 or len(payload) != symbol_size or pad > symbol_size:
+    if symbol_size < 1 or symbol_size > MAX_SYMBOL_SIZE or len(payload) != symbol_size or pad > symbol_size:
+        raise CarrierError("FOUNTAIN-HEADER", "symbol size refused")
+    if count < 1 or count > MAX_SOURCE_SYMBOLS:
         raise CarrierError("FOUNTAIN-HEADER", "fountain header refused")
+    raw_len = count * symbol_size - pad
+    if raw_len < 0 or raw_len > SERIAL_FRAME_MAX:
+        raise CarrierError("FOUNTAIN-HEADER", "fountain frame oversize")
     if hashlib.sha256(payload).digest() != symbol_hash:
         raise CarrierError("FOUNTAIN-HASH", "fountain symbol hash refused")
     return {
@@ -268,13 +289,36 @@ class FountainDecoder:
     def __init__(self) -> None:
         self._rows: list[tuple[int, bytes]] = []
         self._seen: set[int] = set()
+        self._seen_order: list[int] = []
         self.k: int | None = None
         self.symbol_size: int | None = None
         self.pad: int | None = None
         self.wire_hash: bytes | None = None
         self.recovered: bytes | None = None
 
+    def _reset(self) -> None:
+        self._rows.clear()
+        self._seen.clear()
+        self._seen_order.clear()
+        self.k = None
+        self.symbol_size = None
+        self.pad = None
+        self.wire_hash = None
+        self.recovered = None
+
+    def _remember(self, esi: int) -> None:
+        self._seen.add(esi)
+        self._seen_order.append(esi)
+        cap = max(int(self.k or 1) * 4, 1)
+        while len(self._seen_order) > cap:
+            old = self._seen_order.pop(0)
+            self._seen.discard(old)
+
     def add(self, blob: bytes) -> dict[str, Any]:
+        if not isinstance(blob, (bytes, bytearray)):
+            return _closed("CARRIER-BYTES", "carrier moves bytes only")
+        if self.recovered is not None:
+            return _open(deduped=True, complete=True, frame=self.recovered)
         try:
             symbol = unpack_fountain(blob)
         except CarrierError as exc:
@@ -293,28 +337,28 @@ class FountainDecoder:
             return _closed("FOUNTAIN-HEADER", "fountain symbol does not match this frame")
         esi = int(symbol["esi"])
         if esi in self._seen:
-            return _open(deduped=True, complete=self.recovered is not None, esi=esi)
+            return _open(deduped=True, complete=False, esi=esi)
         assert self.k is not None and self.wire_hash is not None and self.pad is not None
         mask = 0
         for index in neighbors(esi, self.k, self.wire_hash):
             mask |= 1 << index
         if mask == 0:
             return _closed("FOUNTAIN-HEADER", "fountain symbol has no sources")
-        self._seen.add(esi)
+        self._remember(esi)
         self._rows.append((mask, bytes(symbol["data"])))
         if len(self._rows) > self.k * 4:
             self._rows.pop(0)
-        if self.recovered is not None:
-            return _open(deduped=False, complete=True, esi=esi, frame=self.recovered)
         solved = _solve(self._rows, self.k)
         if solved is None:
             return _open(deduped=False, complete=False, esi=esi)
         raw = b"".join(solved)
         if self.pad:
             if self.pad > len(raw):
+                self._reset()
                 return _closed("FOUNTAIN-HASH", "fountain pad refused")
             raw = raw[: len(raw) - self.pad]
         if hashlib.sha256(raw).digest() != self.wire_hash:
+            self._reset()
             return _closed("FOUNTAIN-HASH", "fountain output hash refused")
         self.recovered = raw
         return _open(deduped=False, complete=True, esi=esi, frame=raw)
@@ -355,6 +399,8 @@ class SeenSet:
         self._purge(current)
         if key in self._at:
             return False
+        if self.bound <= 0:
+            return False
         while len(self._order) >= self.bound and self._order:
             oldest = self._order.pop(0)
             self._at.pop(oldest, None)
@@ -370,6 +416,8 @@ class _Copy:
     wire_hash: bytes
     src_handle: str
     dst_handle: str
+    payload_hash: str
+    transfer_mtu: int | None = None
     indexes_done: set[int] = field(default_factory=set)
     ack_levels: list[str] = field(default_factory=list)
     copy_held: bool = True
@@ -396,9 +444,38 @@ class Handoff:
         self._clock = clock or (lambda: 0.0)
         self.seen = SeenSet(clock=self._clock)
         self._copies: dict[str, _Copy] = {}
-        self._assemblies: dict[str, _Assembly] = {}
-        self._fountains: dict[str, FountainDecoder] = {}
-        self._recovered: dict[str, bytes] = {}
+        self._assemblies: OrderedDict[str, _Assembly] = OrderedDict()
+        self._fountains: OrderedDict[str, FountainDecoder] = OrderedDict()
+        self._recovered: OrderedDict[str, bytes] = OrderedDict()
+
+    def _open_assembly(self, key: str) -> _Assembly:
+        if key in self._assemblies:
+            self._assemblies.move_to_end(key)
+            return self._assemblies[key]
+        box = _Assembly()
+        self._assemblies[key] = box
+        while len(self._assemblies) > MAX_ASSEMBLIES:
+            self._assemblies.popitem(last=False)
+        return box
+
+    def _drop_assembly(self, key: str) -> None:
+        self._assemblies.pop(key, None)
+
+    def _open_fountain(self, key: str) -> FountainDecoder:
+        if key in self._fountains:
+            self._fountains.move_to_end(key)
+            return self._fountains[key]
+        decoder = FountainDecoder()
+        self._fountains[key] = decoder
+        while len(self._fountains) > MAX_FOUNTAINS:
+            self._fountains.popitem(last=False)
+        return decoder
+
+    def _remember_recovered(self, packet_hash: str, wire: bytes) -> None:
+        self._recovered[packet_hash] = wire
+        self._recovered.move_to_end(packet_hash)
+        while len(self._recovered) > MAX_RECOVERED:
+            self._recovered.popitem(last=False)
 
     def submit(self, frame: bytes) -> dict[str, Any]:
         """Store one verified packet. The copy stays until a stored ack."""
@@ -434,6 +511,7 @@ class Handoff:
             wire_hash=hashlib.sha256(wire).digest(),
             src_handle=str(body["src_handle"]),
             dst_handle=str(body["dst_handle"]),
+            payload_hash=str(body["payload_hash"]),
         )
         self._copies[packet_hash] = copy
         return _open(
@@ -450,16 +528,24 @@ class Handoff:
         copy = self._copies.get(packet_hash)
         if copy is None or copy.dropped:
             return _closed("HANDOFF-UNKNOWN", "no copy")
+        if copy.delivered:
+            return _closed("HANDOFF-DELIVERED", "copy already released", delivered=True, copy_held=False)
+        if isinstance(mtu, bool) or not isinstance(mtu, int):
+            return _closed("CARRIER-MTU", "mtu refused")
+        if copy.transfer_mtu is not None and mtu != copy.transfer_mtu:
+            return _closed("CARRIER-MTU", "transfer mtu is already pinned")
         try:
             chunks = chunk_frame(copy.wire, mtu)
         except CarrierError as exc:
             return _closed(exc.code, exc.detail)
+        if copy.transfer_mtu is None:
+            copy.transfer_mtu = mtu
         pending = [index for index in range(len(chunks)) if index not in copy.indexes_done]
         if carrier_id:
             copy.carriers.append(carrier_id)
         return _open(
             delivered=False,
-            copy_held=True,
+            copy_held=bool(copy.copy_held),
             frame_hash=packet_hash,
             carrier_id=carrier_id,
             indexes=pending,
@@ -470,12 +556,16 @@ class Handoff:
     def note_progress(self, packet_hash: str, indexes: list[int] | tuple[int, ...]) -> dict[str, Any]:
         """Record chunk indexes a peer already holds. This is not an ack."""
         copy = self._copies.get(packet_hash)
-        if copy is None:
+        if copy is None or copy.dropped:
             return _closed("HANDOFF-UNKNOWN", "no copy")
+        if not isinstance(indexes, (list, tuple)):
+            return _closed("CHUNK-HEADER", "chunk index refused")
+        clean: list[int] = []
         for index in indexes:
             if isinstance(index, bool) or not isinstance(index, int) or index < 0:
                 return _closed("CHUNK-HEADER", "chunk index refused")
-            copy.indexes_done.add(index)
+            clean.append(index)
+        copy.indexes_done.update(clean)
         return _open(
             delivered=False,
             copy_held=copy.copy_held and not copy.delivered,
@@ -487,15 +577,32 @@ class Handoff:
         copy = self._copies.get(packet_hash)
         if copy is None or copy.dropped:
             return _closed("HANDOFF-UNKNOWN", "no copy")
+        if copy.delivered:
+            return _closed("HANDOFF-DELIVERED", "copy already released", delivered=True, copy_held=False)
+        if not isinstance(esis, (list, tuple)):
+            return _closed("FOUNTAIN-HEADER", "symbol id refused")
+        clean: list[int] = []
+        for esi in esis:
+            if isinstance(esi, bool) or not isinstance(esi, int) or esi < 0 or esi > 0xFFFFFFFF:
+                return _closed("FOUNTAIN-HEADER", "symbol id refused")
+            clean.append(esi)
         try:
             encoder = FountainEncoder(copy.wire)
-            symbols = [encoder.symbol(esi) for esi in esis]
+            symbols = [encoder.symbol(esi) for esi in clean]
         except CarrierError as exc:
             return _closed(exc.code, exc.detail)
-        return _open(delivered=False, copy_held=True, frame_hash=packet_hash, symbols=symbols, k=encoder.k)
+        return _open(
+            delivered=False,
+            copy_held=bool(copy.copy_held),
+            frame_hash=packet_hash,
+            symbols=symbols,
+            k=encoder.k,
+        )
 
     def ingest(self, blob: bytes) -> dict[str, Any]:
         """Take one chunk or one fountain symbol. Delivery stays false."""
+        if not isinstance(blob, (bytes, bytearray)):
+            return _closed("CARRIER-BYTES", "carrier moves bytes only")
         data = bytes(blob)
         if data.startswith(CHUNK_MAGIC):
             return self._ingest_chunk(data)
@@ -518,7 +625,7 @@ class Handoff:
             return _closed("BRIDGE-PACKET-ONLY", "ack or receipt is not a handoff packet")
         packet_hash = str(checked["frame_hash"])
         fresh = self.seen.add(packet_hash)
-        self._recovered[packet_hash] = wire
+        self._remember_recovered(packet_hash, wire)
         return _open(
             delivered=False,
             deduped=not fresh,
@@ -535,18 +642,25 @@ class Handoff:
         except CarrierError as exc:
             return _closed(exc.code, exc.detail)
         key = chunk["wire_hash"].hex()
-        box = self._assemblies.setdefault(key, _Assembly())
+        box = self._open_assembly(key)
         if box.wire_hash is None:
             box.wire_hash = bytes(chunk["wire_hash"])
             box.total = int(chunk["total"])
         elif box.wire_hash != chunk["wire_hash"] or box.total != chunk["total"]:
+            self._drop_assembly(key)
             return _closed("CHUNK-CONFLICT", "chunk frame hash refused")
         index = int(chunk["index"])
         previous = box.chunk_hashes.get(index)
         if previous is not None:
             if previous != chunk["chunk_hash"]:
+                self._drop_assembly(key)
                 return _closed("CHUNK-CONFLICT", "chunk index reused with a different hash")
             return _open(delivered=False, deduped=True, complete=False, index=index, frame_hash="")
+        incoming = len(chunk["slice"])
+        held = sum(len(piece) for piece in box.slices.values())
+        if held + incoming > SERIAL_FRAME_MAX:
+            self._drop_assembly(key)
+            return _closed("CARRIER-MTU", "frame exceeds 65536 bytes")
         box.chunk_hashes[index] = bytes(chunk["chunk_hash"])
         box.slices[index] = bytes(chunk["slice"])
         assert box.total is not None
@@ -561,7 +675,9 @@ class Handoff:
             )
         wire = b"".join(box.slices[i] for i in range(box.total))
         if hashlib.sha256(wire).digest() != box.wire_hash:
+            self._drop_assembly(key)
             return _closed("CHUNK-HASH", "frame hash refused")
+        self._drop_assembly(key)
         finished = self._finish_wire(wire)
         finished["index"] = index
         finished["delivered"] = False
@@ -573,12 +689,17 @@ class Handoff:
         except CarrierError as exc:
             return _closed(exc.code, exc.detail)
         key = symbol["wire_hash"].hex()
-        decoder = self._fountains.setdefault(key, FountainDecoder())
+        decoder = self._open_fountain(key)
         added = decoder.add(blob)
         added["delivered"] = False
+        if added.get("code") == "FOUNTAIN-HASH":
+            self._fountains.pop(key, None)
+            return added
         if not added.get("complete") or "frame" not in added:
             return added
-        finished = self._finish_wire(bytes(added["frame"]))
+        frame = bytes(added["frame"])
+        self._fountains.pop(key, None)
+        finished = self._finish_wire(frame)
         finished["delivered"] = False
         finished["esi"] = added.get("esi")
         return finished
@@ -599,6 +720,8 @@ class Handoff:
         copy = self._copies.get(packet_hash)
         if copy is None or copy.wire_hash is None:
             return _closed("ACK-HASH", "ack packet_id is not a held packet", delivered=False)
+        if str(body.get("payload_hash") or "") != copy.payload_hash:
+            return _closed("ACK-HASH", "ack payload_hash does not match the packet", delivered=False)
         if str(body.get("src_handle") or "") != copy.dst_handle:
             return _closed("ACK-SIGNER", "ack signer is not the destination", delivered=False)
         if str(body.get("dst_handle") or "") != copy.src_handle:
@@ -632,9 +755,10 @@ class Handoff:
         copy = self._copies.get(packet_hash)
         if copy is None:
             return _closed("HANDOFF-UNKNOWN", "no copy")
+        if copy.delivered:
+            return _open(delivered=True, copy_held=False, frame_hash=packet_hash, reason="already delivered")
         copy.dropped = True
         copy.copy_held = False
-        copy.delivered = False
         return _open(delivered=False, copy_held=False, frame_hash=packet_hash, reason="operator drop")
 
     def status(self, packet_hash: str) -> dict[str, Any]:
