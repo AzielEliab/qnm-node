@@ -8,12 +8,17 @@ detected here.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
 from qnm.boot import AUTHOR, QNMRefuse, SPEC
-from qnm.chain import GENESIS_PREV, Chain, _core, _expected_hash
+from qnm.chain import GENESIS_PREV, Chain, _core, _expected_hash, fork_prefix
 from qnm.node import Node
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -246,6 +251,13 @@ def test_line_separator_in_body_roundtrips(tmp_path: Path) -> None:
     assert loaded._links[-1].body["text"] == text
 
 
+REPAIR = "returns the leading records whose prev links and hashes still recompute"
+WRITER = "another chain writer advanced this root; append refused"
+NESTED = "chain record is too deeply nested"
+HUGE = "chain record integer exceeds the conversion limit"
+NEST_DEPTH = 12000
+
+
 def test_tail_deletion_of_a_complete_record_still_loads(tmp_path: Path) -> None:
     chain = Chain(tmp_path)
     chain.append("note", {"n": 1})
@@ -255,3 +267,274 @@ def test_tail_deletion_of_a_complete_record_still_loads(tmp_path: Path) -> None:
     loaded = Chain(tmp_path)
     assert len(loaded) == 1
     assert loaded.verify()["ok"] is True
+
+
+def _repair_text(name: str) -> str:
+    return (ROOT / name).read_text(encoding="utf-8")
+
+
+def test_second_chain_on_one_root_does_not_fork(tmp_path: Path) -> None:
+    first = Chain(tmp_path)
+    second = Chain(tmp_path)
+    link = first.append("note", {"n": 1})
+    held = first.path.read_bytes()
+    with pytest.raises(QNMRefuse) as exc:
+        second.append("note", {"n": 2})
+    assert exc.value.code == "QNM-CHAIN-WRITER"
+    assert exc.value.detail == WRITER
+    assert first.path.read_bytes() == held
+    assert len(second) == 0
+    loaded = Chain(tmp_path)
+    assert len(loaded) == 1
+    assert loaded.tip == link.hash
+    assert loaded.verify()["ok"] is True
+    fresh = Chain(tmp_path)
+    fresh.append("note", {"n": 2})
+    loaded = Chain(tmp_path)
+    assert len(loaded) == 2
+    assert loaded.verify()["ok"] is True
+    assert loaded._links[0].hash == link.hash
+    source = _repair_text("qnm/chain.py")
+    no_rewrite = _repair_text("docs/NO-REWRITE-1.0.md")
+    build = _repair_text("docs/QNM-BUILD-1.0.md")
+    for text in (source, no_rewrite, build):
+        assert "QNM-CHAIN-WRITER" in text
+        assert REPAIR in text
+        assert "Repair does not modify that file." in text
+
+
+def test_parallel_instances_fail_closed(tmp_path: Path) -> None:
+    barrier = threading.Barrier(2)
+    results: dict[int, tuple[str, str]] = {}
+
+    def work(name: int) -> None:
+        chain = Chain(tmp_path)
+        barrier.wait()
+        try:
+            link = chain.append("note", {"n": name})
+        except QNMRefuse as exc:
+            results[name] = ("refuse", exc.code)
+            return
+        results[name] = ("ok", link.hash)
+
+    threads = [threading.Thread(target=work, args=(name,)) for name in (1, 2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(item[0] for item in results.values()) == ["ok", "refuse"]
+    assert results[1][1] == "QNM-CHAIN-WRITER" or results[2][1] == "QNM-CHAIN-WRITER"
+    loaded = Chain(tmp_path)
+    assert len(loaded) == 1
+    assert loaded.verify()["ok"] is True
+
+
+def test_threads_on_one_chain_serialize(tmp_path: Path) -> None:
+    chain = Chain(tmp_path)
+    barrier = threading.Barrier(8)
+    errors: list[BaseException] = []
+
+    def work(name: int) -> None:
+        barrier.wait()
+        try:
+            chain.append("note", {"n": name})
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work, args=(name,)) for name in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    loaded = Chain(tmp_path)
+    assert len(loaded) == 8
+    assert loaded.verify()["ok"] is True
+    seqs = [link.seq for link in loaded]
+    assert seqs == list(range(1, 9))
+
+
+def test_two_processes_do_not_fork(tmp_path: Path) -> None:
+    worker = tmp_path / "worker.py"
+    worker.write_text(
+        "\n".join(
+            [
+                "import json, sys, time",
+                "from pathlib import Path",
+                "from qnm.boot import QNMRefuse",
+                "from qnm.chain import Chain",
+                "root = Path(sys.argv[1])",
+                "ready = Path(sys.argv[2])",
+                "go = Path(sys.argv[3])",
+                "chain = Chain(root)",
+                "ready.write_text('ready', encoding='utf-8')",
+                "while not go.is_file():",
+                "    time.sleep(0.01)",
+                "try:",
+                "    link = chain.append('note', {'n': int(sys.argv[4])})",
+                "    print(json.dumps({'ok': True, 'hash': link.hash}))",
+                "except QNMRefuse as exc:",
+                "    print(json.dumps({'ok': False, 'code': exc.code, 'detail': exc.detail}))",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+    procs = []
+    for name in (1, 2):
+        procs.append(
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    str(worker),
+                    str(tmp_path),
+                    str(tmp_path / f"ready-{name}"),
+                    str(tmp_path / "go"),
+                    str(name),
+                ],
+                cwd=str(ROOT),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+        )
+    deadline = time.monotonic() + 20
+    try:
+        while time.monotonic() < deadline:
+            if all((tmp_path / f"ready-{name}").is_file() for name in (1, 2)):
+                break
+            if any(proc.poll() is not None for proc in procs):
+                break
+            time.sleep(0.01)
+        else:
+            raise AssertionError("workers did not construct Chain")
+        (tmp_path / "go").write_text("go", encoding="utf-8")
+        outs = []
+        for proc in procs:
+            out, err = proc.communicate(timeout=20)
+            assert proc.returncode == 0, err
+            outs.append(json.loads(out.strip()))
+    finally:
+        for proc in procs:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=5)
+    oks = [item for item in outs if item["ok"] is True]
+    refused = [item for item in outs if item["ok"] is False]
+    assert len(oks) == 1
+    assert len(refused) == 1
+    assert refused[0]["code"] == "QNM-CHAIN-WRITER"
+    assert refused[0]["detail"] == WRITER
+    loaded = Chain(tmp_path)
+    assert len(loaded) == 1
+    assert loaded.tip == oks[0]["hash"]
+    assert loaded.verify()["ok"] is True
+
+
+def test_legacy_fork_refuses_and_prefix_repairs(tmp_path: Path) -> None:
+    head = Chain(tmp_path / "head")
+    head.append("note", {"n": 1})
+    head.append("note", {"n": 2})
+    other = Chain(tmp_path / "other")
+    other.append("note", {"kept": False})
+    other.append("note", {"n": 9})
+    head_lines = _lines(head.path)
+    other_lines = _lines(other.path)
+    forked_lines = [head_lines[0], head_lines[1], other_lines[1]]
+    forked = tmp_path / "forked"
+    path = forked / "data" / "chain" / "node.jsonl"
+    path.parent.mkdir(parents=True)
+    _write(path, forked_lines)
+    raw = path.read_bytes()
+    with pytest.raises(QNMRefuse) as exc:
+        Chain(forked)
+    assert exc.value.code == "QNM-CHAIN-TIP"
+    prefix = fork_prefix(raw)
+    assert path.read_bytes() == raw
+    assert prefix == (head_lines[0] + "\n" + head_lines[1] + "\n").encode("utf-8")
+    repaired = tmp_path / "repaired"
+    repaired_path = repaired / "data" / "chain" / "node.jsonl"
+    repaired_path.parent.mkdir(parents=True)
+    repaired_path.write_bytes(prefix)
+    loaded = Chain(repaired)
+    assert len(loaded) == 2
+    assert loaded.verify()["ok"] is True
+    assert loaded.tip == head.tip
+    assert fork_prefix(raw + b'{"seq":') == prefix
+
+
+def test_deep_nesting_and_huge_integer_are_coded(tmp_path: Path) -> None:
+    chain = Chain(tmp_path)
+    chain.append("note", {"n": 1})
+    held = chain.tip
+    good = chain.path.read_bytes()
+    body = '{"k":' * NEST_DEPTH + "1" + "}" * NEST_DEPTH
+    nested = (
+        '{"author":"Aziel Eliab","body":'
+        + body
+        + ',"hash":"'
+        + ("ab" * 32)
+        + '","kind":"note","prev":"'
+        + GENESIS_PREV
+        + '","seq":1,"spec":"QNM-BUILD-1.0","utc":"2026-01-01T00:00:00Z"}\n'
+    )
+    chain.path.write_text(nested, encoding="utf-8")
+    with pytest.raises(QNMRefuse) as exc:
+        Chain(tmp_path)
+    assert exc.value.code == "QNM-CHAIN-TIP"
+    assert exc.value.detail == NESTED
+    assert isinstance(exc.value.__cause__, RecursionError)
+    with pytest.raises(QNMRefuse) as again:
+        chain._load()
+    assert again.value.code == "QNM-CHAIN-TIP"
+    assert again.value.detail == NESTED
+    assert chain.tip == held
+
+    digits = sys.get_int_max_str_digits()
+    width = 5000 if digits <= 0 else digits + 50
+    huge = '{"seq":' + ("9" * width) + ',"kind":"note"}\n'
+    chain.path.write_text(huge, encoding="utf-8")
+    with pytest.raises(QNMRefuse) as exc:
+        Chain(tmp_path)
+    assert exc.value.code == "QNM-CHAIN-TIP"
+    assert exc.value.detail == HUGE
+    assert isinstance(exc.value.__cause__, ValueError)
+    assert not isinstance(exc.value.__cause__, json.JSONDecodeError)
+    with pytest.raises(QNMRefuse) as again:
+        chain._load()
+    assert again.value.detail == HUGE
+    assert chain.tip == held
+    chain.path.write_bytes(good)
+
+    deep: dict[str, object] = {"a": 1}
+    for _ in range(NEST_DEPTH):
+        deep = {"a": deep}
+    before = chain.path.read_bytes()
+    with pytest.raises(QNMRefuse) as exc:
+        chain.append("note", deep)
+    assert exc.value.code == "QNM-CHAIN-TIP"
+    assert exc.value.detail == NESTED
+    assert isinstance(exc.value.__cause__, RecursionError)
+    assert chain.path.read_bytes() == before
+    assert chain.tip == held
+
+    old_limit = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(0)
+    try:
+        number = int("9" * width)
+    finally:
+        sys.set_int_max_str_digits(old_limit)
+    with pytest.raises(QNMRefuse) as exc:
+        chain.append("note", {"n": number})
+    assert exc.value.code == "QNM-CHAIN-TIP"
+    assert exc.value.detail == HUGE
+    assert isinstance(exc.value.__cause__, ValueError)
+    assert chain.path.read_bytes() == before
+    assert len(chain) == 1
+    assert chain.tip == held
+    loaded = Chain(tmp_path)
+    assert loaded.verify()["ok"] is True
+    assert loaded.tip == held

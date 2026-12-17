@@ -32,6 +32,8 @@ its position. A replaced `data/chain/node.jsonl` whose records
 recompute and whose tip matches the last record is loaded.
 Truncation (tail deletion) is a disclosed limit: `Chain` does not keep a tip or a count outside that file,
 so a shorter file that still recomputes is not detected here.
+Two `Chain` instances on one root do not fork the file. `append` holds an exclusive lock and refuses when the file no longer matches this instance (`QNM-CHAIN-WRITER`). A file forked by an older concurrent writer still refuses to load (`QNM-CHAIN-TIP`). Repair does not modify that file. `fork_prefix` returns the leading records whose prev links and hashes still recompute. Write those bytes to a new chain file. The forked tail stays in the old file.
+A chain record that is too deeply nested, or an integer past the conversion limit, also refuses (`QNM-CHAIN-TIP`) rather than raising `RecursionError` or `ValueError`.
 
 ### Copies not all on one tunnel
 
