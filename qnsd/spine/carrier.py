@@ -565,6 +565,21 @@ class Carrier:
         except OSError:
             self._peer_host = literal
 
+    def plan_rf(self, payload: bytes, *, hz: int, want_tx: bool = True, backend: Any = None) -> dict[str, Any]:
+        """Band policy for this row. HELD rows stay refused. Readiness stays NOT-READY."""
+        from qnsd.spine.d2d_rf import RfDriver
+
+        driver = RfDriver(backend)
+        if want_tx:
+            card = driver.send(self.id, hz, payload)
+        else:
+            card = driver.receive(self.id, hz)
+        card["readiness"] = NOT_READY
+        card["live"] = False
+        card["delivered"] = False
+        card["mock"] = False
+        return card
+
     def close(self) -> None:
         for sock in (self._sock, self._server):
             if sock is not None:
@@ -681,7 +696,13 @@ CATALOG: dict[str, dict[str, Any]] = {
         _row(id="wifi-direct", op="d2d_wifi", transmit=True, parent="d2d_wifi", modes=("wifi-direct",), probe=probe_wifi),
         _row(id="d2d_bluetooth", op="d2d_bluetooth", transmit=True, modes=("ble-gatt", "rfcomm"), probe=probe_bluetooth),
         _row(id="ble", op="d2d_bluetooth", transmit=True, parent="d2d_bluetooth", modes=("ble-gatt", "rfcomm"), probe=probe_bluetooth),
-        _row(id="d2d_rf", op="d2d_rf", transmit=True, modes=("cellular", "modemmanager"), probe=probe_cellular),
+        _row(
+            id="d2d_rf",
+            op="d2d_rf",
+            transmit=True,
+            modes=("cellular", "modemmanager", "sdr", "lora"),
+            probe=probe_cellular,
+        ),
         _row(
             id="d2d_photon",
             op="d2d_photon",

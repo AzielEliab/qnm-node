@@ -32,3 +32,14 @@ bindings are stdlib `subprocess` + sysfs.
 - AZ Generator is not called from qnm.
 
 `GET /local/phy` and `GET /local/channels` expose the cards.
+
+## Addition 2026-12-17 — RF
+
+`d2d_rf` may hand bytes to an injected SDR or LoRa backend only inside
+902–928 MHz (915 MHz LoRa, Part 15) and 2.400–2.4835 GHz. Transmit on
+any other frequency, including amateur bands, 433 MHz, and 868 MHz, is
+refused. No license is recorded here. Receive may tune other bands.
+`xm_sdars` and `satellite_relay` stay HELD and refuse send and receive
+even if `held`, `enabled`, or `transmit` are flipped. SoapySDR and
+gnuradio import only inside the status call. The row stays NOT-READY.
+`live` stays false.
