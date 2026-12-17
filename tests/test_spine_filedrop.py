@@ -38,6 +38,23 @@ def test_file_drop_header_keys_are_exact() -> None:
     assert trailed["code"] == "FILE-DROP-TRAILING"
 
 
+def test_malformed_file_drop_headers_are_refusals() -> None:
+    bad_utf8 = read_file_drop(b"\xff\n")
+    assert bad_utf8["ok"] is False
+    assert bad_utf8["code"] == "FILE-DROP-HEADER"
+    assert bad_utf8["decryption_complete"] is False
+    huge = b'{"count":' + b"1" * 4301 + b',"file_hash":"' + b"ab" * 32 + b'","v":"AZN-FILE-DROP-1.0"}\n'
+    huge_result = read_file_drop(huge)
+    assert huge_result["ok"] is False
+    assert huge_result["code"] == "UNSAFE_INTEGER"
+    assert huge_result["decryption_complete"] is False
+    nested = (b'{"a":' * 100_000) + b"1" + (b"}" * 100_000) + b"\n"
+    nested_result = read_file_drop(nested)
+    assert nested_result["ok"] is False
+    assert nested_result["code"] == "JSON_DEPTH"
+    assert nested_result["decryption_complete"] is False
+
+
 def test_bearer_allowlist_matches_the_manifest() -> None:
     manifest = json.loads((CONTRACT_DIR / "node-manifest.example.json").read_text(encoding="utf-8"))
     assert tuple(sorted(BEARERS)) == tuple(sorted(manifest["bearers"]))

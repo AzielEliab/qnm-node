@@ -10,6 +10,8 @@ import hashlib
 import json
 from typing import Any
 
+from qnsd.spine.strict import parse_ingested
+
 FILE_DROP_KEYS = ("count", "file_hash", "v")
 FILE_DROP_WIRE = "AZN-FILE-DROP-1.0"
 FILE_DROP_MAX = 64
@@ -56,11 +58,13 @@ def read_file_drop(raw: bytes) -> dict[str, Any]:
     nl = data.find(b"\n")
     if nl < 0:
         return _closed("file drop header refused", "FILE-DROP-HEADER")
-    line = data[:nl].decode("utf-8", "strict")
     try:
-        header = json.loads(line)
-    except (UnicodeError, json.JSONDecodeError):
+        line = data[:nl].decode("utf-8", "strict")
+        header, code, reason = parse_ingested(line)
+    except (UnicodeError, ValueError, RecursionError):
         return _closed("file drop header refused", "FILE-DROP-HEADER")
+    if code:
+        return _closed(reason or "file drop header refused", code)
     if not _keys_exact(header) or header.get("v") != FILE_DROP_WIRE or line != _canonical(header):
         return _closed("file drop header refused", "FILE-DROP-HEADER")
     count = header["count"]
