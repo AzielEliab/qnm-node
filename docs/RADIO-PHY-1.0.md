@@ -32,3 +32,11 @@ bindings are stdlib `subprocess` + sysfs.
 - AZ Generator is not called from qnm.
 
 `GET /local/phy` and `GET /local/channels` expose the cards.
+
+## Addition 2026-12-17 — Bluetooth
+
+`d2d_bluetooth` can frame BLE GATT and RFCOMM. BlueZ is imported only
+inside the status call. A missing import is NOT-READY. A successful
+import is still NOT-READY. There is no two-host proof. The chunk header
+is 74 bytes, so an MTU exchange below 75 is refused, including the
+20-byte default. RFCOMM uses length, frame, then hash. `live` stays false.
