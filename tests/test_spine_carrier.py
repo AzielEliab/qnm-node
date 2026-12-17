@@ -86,6 +86,50 @@ def test_not_ready_and_receive_only_and_held() -> None:
     assert caught.value.code == CARRIER_HELD
 
 
+def test_other_carriers_stay_not_ready_when_flags_flip() -> None:
+    for carrier_id in ("d2d_wifi", "d2d_bluetooth", "d2d_rf", "d2d_photon", "d2d_nfc", "d2d_serial"):
+        row = open_carrier(carrier_id, scope=REHEARSAL_SCOPE, probe=lambda: True)
+        row.implemented = True
+        row.enabled = True
+        row.transmit = True
+        card = row.honesty()
+        assert card["readiness"] == "NOT-READY"
+        assert card["live"] is False
+        assert card["mock"] is False
+        assert card["state"] == "ARMED"
+        with __import__("pytest").raises(CarrierError) as caught:
+            row.send(b"{}")
+        assert caught.value.code == CARRIER_NOT_READY
+        with __import__("pytest").raises(CarrierError) as caught:
+            row.recv()
+        assert caught.value.code == CARRIER_NOT_READY
+
+
+def test_held_rows_refuse_send_and_recv_when_flags_flip() -> None:
+    """Catalog HELD stays refused if the instance flags are flipped."""
+    for carrier_id in ("satellite_relay", "xm_sdars"):
+        row = open_carrier(carrier_id)
+        row.held = False
+        row.enabled = True
+        row.transmit = True
+        row.receive_only = False
+        card = row.honesty()
+        assert card["held"] is True
+        assert card["enabled"] is False
+        assert card["live"] is False
+        assert card["transmit"] is False
+        assert card["spend"] is False
+        assert card["sku"] is False
+        assert card["readiness"] == "NOT-READY"
+        assert card["mock"] is False
+        with __import__("pytest").raises(CarrierError) as caught:
+            row.send(b"{}")
+        assert caught.value.code == CARRIER_HELD
+        with __import__("pytest").raises(CarrierError) as caught:
+            row.recv()
+        assert caught.value.code == CARRIER_HELD
+
+
 def test_hardware_arms_and_absence_refuses() -> None:
     absent = open_carrier("d2d_nfc", probe=lambda: False).honesty()
     assert absent["state"] == "REFUSE"
@@ -216,8 +260,37 @@ def test_bearer_refuse_stays_on_icann_and_cap7() -> None:
 
 
 def test_serial_framing_and_shared_chunking() -> None:
+    import hashlib
+
     payload = b"frame-bytes"
-    assert serial_unframe(serial_frame(payload)) == payload
+    framed = serial_frame(payload)
+    assert framed[:4] == len(payload).to_bytes(4, "big")
+    assert framed[4 : 4 + len(payload)] == payload
+    assert framed[4 + len(payload) :] == hashlib.sha256(payload).digest()
+    assert serial_unframe(framed) == payload
+    legacy = len(payload).to_bytes(4, "big") + hashlib.sha256(payload).digest() + payload
+    try:
+        serial_unframe(legacy)
+    except CarrierError as exc:
+        assert exc.code == "CARRIER-FRAMING"
+    else:
+        raise AssertionError("length-hash-frame was accepted")
+    try:
+        serial_frame(b"x" * 65537)
+    except CarrierError as exc:
+        assert exc.code == "CARRIER-FRAMING"
+    else:
+        raise AssertionError("oversize serial frame was accepted")
+    over = b"y" * 65537
+    over_digest = hashlib.sha256(over).digest()
+    over_blob = len(over).to_bytes(4, "big") + over + over_digest
+    try:
+        serial_unframe(over_blob)
+    except CarrierError as exc:
+        assert exc.code == "CARRIER-FRAMING"
+        assert "oversize" in exc.detail
+    else:
+        raise AssertionError("serial length above 65536 was accepted")
     for mtu in (180, 256):
         assert join_chunks(chunk_bytes(payload, mtu)) == payload
 

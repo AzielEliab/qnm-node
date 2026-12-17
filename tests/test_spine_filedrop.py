@@ -7,7 +7,7 @@ import json
 import qnm  # noqa: F401
 
 from qnsd.spine.carrier import BEARERS, LEGACY_BEARERS
-from qnsd.spine.filedrop import FILE_DROP_KEYS, read_file_drop, write_file_drop
+from qnsd.spine.filedrop import FILE_DROP_BYTES, FILE_DROP_KEYS, read_file_drop, write_file_drop
 from qnsd.spine.pin import CONTRACT_DIR
 
 
@@ -36,6 +36,25 @@ def test_file_drop_header_keys_are_exact() -> None:
     assert again["frames"] == [b"frame-a", b"frame-b"]
     trailed = read_file_drop(body + b"\n")
     assert trailed["code"] == "FILE-DROP-TRAILING"
+
+
+def test_file_drop_refuses_one_mib_and_trailing_bytes() -> None:
+    packed = write_file_drop([b"frame-a"])
+    trailed = read_file_drop(packed + b"\x00")
+    assert trailed["ok"] is False
+    assert trailed["code"] == "FILE-DROP-TRAILING"
+    assert trailed["frames"] == []
+    assert trailed["decryption_complete"] is False
+    exact = packed + b"\x00" * (FILE_DROP_BYTES - len(packed))
+    assert len(exact) == FILE_DROP_BYTES
+    assert read_file_drop(exact)["code"] == "FILE-DROP-TRAILING"
+    over = exact + b"\x00"
+    assert len(over) == FILE_DROP_BYTES + 1
+    refused = read_file_drop(over)
+    assert refused["ok"] is False
+    assert refused["code"] == "FILE-DROP-OVERSIZE"
+    assert refused["frames"] == []
+    assert refused["decryption_complete"] is False
 
 
 def test_malformed_file_drop_headers_are_refusals() -> None:
