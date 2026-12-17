@@ -12,12 +12,16 @@ License: Apache-2.0
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 from typing import Any
 
 from qnsd.spine.carrier import NOT_READY, CarrierError, require_literal_host
-from qnsd.spine.codec import AUTHOR, HEX64
+from qnsd.spine.codec import AUTHOR
 from qnsd.spine.l0 import resolve_l0_target
+
+# ``$`` matches before a trailing newline. ``\Z`` does not.
+TIP_HASH = re.compile(r"\A[0-9a-f]{64}\Z")
 
 DISCOVERY_GROUP = "239.192.42.1"
 DISCOVERY_PORT = 47891
@@ -51,12 +55,15 @@ def _card(**extra: Any) -> dict[str, Any]:
 
 def beacon(tip_hash: str) -> bytes:
     """Presence and a tip hash. Not a spine frame."""
-    if not isinstance(tip_hash, str) or HEX64.match(tip_hash) is None:
+    if not isinstance(tip_hash, str) or TIP_HASH.fullmatch(tip_hash) is None:
         raise CarrierError("DISCOVERY-TIP", "tip hash refused")
     return BEACON_MAGIC + bytes((1,)) + bytes.fromhex(tip_hash)
 
 
 def parse_beacon(data: bytes) -> dict[str, Any]:
+    """Refuse a non-byte value before ``bytes(n)`` can allocate ``n`` zeros."""
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        return _card(code="DISCOVERY-BEACON", reason="beacon refused")
     raw = bytes(data)
     if len(raw) != 37 or not raw.startswith(BEACON_MAGIC) or raw[4] != 1:
         return _card(code="DISCOVERY-BEACON", reason="beacon refused")
@@ -65,7 +72,7 @@ def parse_beacon(data: bytes) -> dict[str, Any]:
 
 def discovery_destination(host: str, port: int) -> tuple[str, int]:
     """Numeric multicast sockaddr. Names never reach ``getaddrinfo``."""
-    if isinstance(port, bool) or not isinstance(port, int) or port < 0 or port > 65535:
+    if isinstance(port, bool) or not isinstance(port, int) or port < 1 or port > 65535:
         raise CarrierError("CARRIER-OVERFLOW", "port refused")
     if port == 8891:
         raise CarrierError("CARRIER-PORT", "port 8891 is the local page")
@@ -102,14 +109,17 @@ def announce(
 
     Absence of a socket is not a transmit. Readiness stays NOT-READY.
     """
-    if not bind_host:
+    if not isinstance(bind_host, str) or not bind_host.strip():
         raise CarrierError("L0-TARGET-REFUSED", "bind host refused")
     bound = require_literal_host(bind_host)
     dest = discovery_destination(group, port)
     payload = beacon(tip_hash)
     handed = False
     if sock is not None:
-        sock.sendto(payload, dest)
+        try:
+            sock.sendto(payload, dest)
+        except (OSError, AttributeError) as exc:
+            raise CarrierError("CARRIER-OS", "discovery send refused") from exc
         handed = True
     return _card(ok=True, handed=handed, group=dest[0], port=dest[1], bind_host=bound, bytes=len(payload))
 
