@@ -32,3 +32,13 @@ bindings are stdlib `subprocess` + sysfs.
 - AZ Generator is not called from qnm.
 
 `GET /local/phy` and `GET /local/channels` expose the cards.
+
+## Addition 2026-12-17 — Photon
+
+`d2d_photon` can play OOK samples on an injected lamp and read them
+back from an injected sensor. The animated sequence is the 74-byte
+chunk layout, one symbol at a time, at most 2953 bytes. That is the
+capacity the carrier contract names for a QR symbol. This tree does
+not claim an ISO/IEC 18004 painter. A camera library is imported only
+inside the status call. The row stays NOT-READY. A joined frame is not
+delivery. `live` stays false.
