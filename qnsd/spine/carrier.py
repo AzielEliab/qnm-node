@@ -583,6 +583,34 @@ class Carrier:
         card["mock"] = False
         return card
 
+    def plan_bluetooth(
+        self,
+        payload: bytes,
+        *,
+        exchanged_mtu: int | None = None,
+        backend: Any = None,
+        mode: str = "ble-gatt",
+    ) -> dict[str, Any]:
+        """Chunk for BLE or frame for RFCOMM. The row stays NOT-READY."""
+        if self._row_held() and FLAGS["enforce_held"]:
+            raise CarrierError(CARRIER_HELD, "paid path stays HELD", enabled=False, live=False, transmit=False)
+        if self.id not in ("d2d_bluetooth", "ble"):
+            raise CarrierError(CARRIER_NOT_READY, f"{self.id} is NOT-READY")
+        from qnsd.spine.d2d_bluetooth import BluetoothDriver
+
+        driver = BluetoothDriver(backend)
+        if mode == "rfcomm":
+            card = driver.transmit_rfcomm(payload)
+        elif mode == "ble-gatt":
+            card = driver.transmit_gatt(payload, exchanged_mtu=exchanged_mtu)
+        else:
+            raise CarrierError("CARRIER-MODE", "bluetooth mode refused")
+        card["readiness"] = NOT_READY
+        card["live"] = False
+        card["delivered"] = False
+        card["mock"] = False
+        return card
+
     def close(self) -> None:
         for sock in (self._sock, self._server):
             if sock is not None:
