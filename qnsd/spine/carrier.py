@@ -601,8 +601,10 @@ class Carrier:
         driver = BluetoothDriver(backend)
         if mode == "rfcomm":
             card = driver.transmit_rfcomm(payload)
-        else:
+        elif mode == "ble-gatt":
             card = driver.transmit_gatt(payload, exchanged_mtu=exchanged_mtu)
+        else:
+            raise CarrierError("CARRIER-MODE", "bluetooth mode refused")
         card["readiness"] = NOT_READY
         card["live"] = False
         card["delivered"] = False

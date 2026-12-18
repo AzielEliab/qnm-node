@@ -12,11 +12,13 @@ import qnm  # noqa: F401
 from qnsd.spine.carrier import NOT_READY, CarrierError, open_carrier, serial_unframe
 from qnsd.spine.d2d_bluetooth import (
     BLE_DEFAULT_PAYLOAD,
+    BLE_WRITE_MAX,
     BluetoothDriver,
     MemoryBlueZ,
     bluez_status,
     gatt_chunks,
     require_exchanged_mtu,
+    rfcomm_bytes,
 )
 from qnsd.spine.handoff import CHUNK_HEADER_LEN, unpack_chunk
 
@@ -95,3 +97,70 @@ def test_rfcomm_uses_length_frame_hash_and_send_stays_not_ready() -> None:
     with pytest.raises(CarrierError) as caught:
         other.plan_bluetooth(frame, exchanged_mtu=75, backend=backend)
     assert caught.value.code == "CARRIER-NOT-READY"
+
+
+def test_non_bytes_frames_are_refused_before_allocation() -> None:
+    samples = (None, "str", {}, 1.5, 5, True, False, [1, 2], object())
+    for value in samples:
+        with pytest.raises(CarrierError) as caught:
+            gatt_chunks(value, 75)  # type: ignore[arg-type]
+        assert caught.value.code == "CARRIER-BYTES"
+        with pytest.raises(CarrierError) as caught:
+            rfcomm_bytes(value)  # type: ignore[arg-type]
+        assert caught.value.code == "CARRIER-BYTES"
+    with pytest.raises(CarrierError) as caught:
+        gatt_chunks(b"", 75)
+    assert caught.value.code == "CARRIER-MTU"
+    with pytest.raises(CarrierError) as caught:
+        rfcomm_bytes(b"")
+    assert caught.value.code == "CARRIER-MTU"
+    over = b"x" * 65537
+    with pytest.raises(CarrierError) as caught:
+        gatt_chunks(over, 75)
+    assert caught.value.code == "CARRIER-MTU"
+    with pytest.raises(CarrierError) as caught:
+        rfcomm_bytes(over)
+    assert caught.value.code == "CARRIER-FRAMING"
+
+
+def test_exchanged_mtu_bounds_and_unknown_mode_and_backend_errors() -> None:
+    assert BLE_WRITE_MAX == 517
+    assert require_exchanged_mtu(75) == 75
+    assert require_exchanged_mtu(517) == 517
+    for exchanged in (None, BLE_DEFAULT_PAYLOAD, True, False, 1.5, "75", {}, [], 5, 74, 0, -1, 518, 65535, 65536):
+        with pytest.raises(CarrierError) as caught:
+            require_exchanged_mtu(exchanged)  # type: ignore[arg-type]
+        assert caught.value.code == "BLE-MTU"
+        with pytest.raises(CarrierError) as caught:
+            gatt_chunks(b"frame", exchanged)  # type: ignore[arg-type]
+        assert caught.value.code == "BLE-MTU"
+    carrier = open_carrier("d2d_bluetooth", probe=lambda: True)
+    backend = MemoryBlueZ()
+    for mode in ("wifi", "gatt", "", "RFCOMM"):
+        with pytest.raises(CarrierError) as caught:
+            carrier.plan_bluetooth(b"frame", exchanged_mtu=75, backend=backend, mode=mode)
+        assert caught.value.code == "CARRIER-MODE"
+    assert backend.gatt == []
+    assert backend.rfcomm == []
+
+    class _Boom:
+        def write_gatt(self, _blob: bytes) -> None:
+            raise OSError("gatt down")
+
+        def write_rfcomm(self, _blob: bytes) -> None:
+            raise AttributeError("rfcomm missing")
+
+    with pytest.raises(CarrierError) as caught:
+        BluetoothDriver(_Boom()).transmit_gatt(b"frame", exchanged_mtu=75)
+    assert caught.value.code == "CARRIER-OS"
+    assert isinstance(caught.value.__cause__, OSError)
+    with pytest.raises(CarrierError) as caught:
+        BluetoothDriver(_Boom()).transmit_rfcomm(b"frame")
+    assert caught.value.code == "CARRIER-OS"
+    assert isinstance(caught.value.__cause__, AttributeError)
+    card = bluez_status()
+    assert card["readiness"] == NOT_READY
+    assert card["live"] is False
+    assert card["delivered"] is False
+    assert carrier.readiness() == NOT_READY
+    assert carrier.honesty()["live"] is False

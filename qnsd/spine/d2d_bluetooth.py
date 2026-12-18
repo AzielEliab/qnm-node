@@ -19,6 +19,18 @@ from qnsd.spine.codec import AUTHOR
 from qnsd.spine.handoff import CHUNK_HEADER_LEN, MIN_CHUNK_MTU, chunk_frame
 
 BLE_DEFAULT_PAYLOAD = 20
+# Bluetooth LE ATT_MTU tops out at 517. This hop uses that as the write cap.
+BLE_WRITE_MAX = 517
+
+
+def _frame_bytes(frame: Any) -> bytes:
+    """Refuse a non-byte value before ``bytes(n)`` can allocate ``n`` zeros."""
+    if not isinstance(frame, (bytes, bytearray)):
+        raise CarrierError("CARRIER-BYTES", "carrier moves bytes only")
+    raw = bytes(frame)
+    if not raw:
+        raise CarrierError("CARRIER-MTU", "empty frame refused")
+    return raw
 
 
 def _card(**extra: Any) -> dict[str, Any]:
@@ -45,17 +57,25 @@ def _card(**extra: Any) -> dict[str, Any]:
 
 
 def require_exchanged_mtu(exchanged: int | None) -> int:
-    """Refuse until the negotiated write size can hold the 74-byte header."""
+    """Refuse until the negotiated write size can hold the 74-byte header.
+
+    The write size is not a bool. It is at least 75 and at most 517.
+    """
     if exchanged is None or exchanged == BLE_DEFAULT_PAYLOAD:
         raise CarrierError("BLE-MTU", "no mtu exchange; 20-byte default cannot carry a 74-byte header")
-    if isinstance(exchanged, bool) or not isinstance(exchanged, int) or exchanged < MIN_CHUNK_MTU:
+    if isinstance(exchanged, bool) or not isinstance(exchanged, int):
+        raise CarrierError("BLE-MTU", "mtu exchange refused")
+    if exchanged < MIN_CHUNK_MTU:
         raise CarrierError("BLE-MTU", "mtu exchange below 75")
+    if exchanged > BLE_WRITE_MAX:
+        raise CarrierError("BLE-MTU", "mtu exchange above 517")
     return exchanged
 
 
 def gatt_chunks(frame: bytes, exchanged_mtu: int | None) -> list[bytes]:
+    raw = _frame_bytes(frame)
     mtu = require_exchanged_mtu(exchanged_mtu)
-    chunks = chunk_frame(bytes(frame), mtu)
+    chunks = chunk_frame(raw, mtu)
     if any(len(blob) > mtu for blob in chunks):
         raise CarrierError("BLE-MTU", "chunk exceeds exchanged mtu")
     return chunks
@@ -63,7 +83,7 @@ def gatt_chunks(frame: bytes, exchanged_mtu: int | None) -> list[bytes]:
 
 def rfcomm_bytes(frame: bytes) -> bytes:
     """RFCOMM is a byte stream. It uses length, frame, then hash."""
-    return serial_frame(bytes(frame))
+    return serial_frame(_frame_bytes(frame))
 
 
 def bluez_status() -> dict[str, Any]:
@@ -103,8 +123,11 @@ class BluetoothDriver:
             return _card(code=exc.code, reason=exc.detail)
         if self.backend is None:
             return _card(code="QNM-RADIO-ABSENT", reason="NOT-READY")
-        for blob in chunks:
-            self.backend.write_gatt(blob)
+        try:
+            for blob in chunks:
+                self.backend.write_gatt(blob)
+        except (OSError, AttributeError, TypeError, ValueError, RuntimeError) as exc:
+            raise CarrierError("CARRIER-OS", "bluetooth write refused") from exc
         return _card(ok=True, handed=True, chunks=len(chunks), mtu=exchanged_mtu)
 
     def transmit_rfcomm(self, frame: bytes) -> dict[str, Any]:
@@ -114,9 +137,12 @@ class BluetoothDriver:
             return _card(code=exc.code, reason=exc.detail)
         if self.backend is None:
             return _card(code="QNM-RADIO-ABSENT", reason="NOT-READY")
-        self.backend.write_rfcomm(blob)
+        try:
+            self.backend.write_rfcomm(blob)
+        except (OSError, AttributeError, TypeError, ValueError, RuntimeError) as exc:
+            raise CarrierError("CARRIER-OS", "bluetooth write refused") from exc
         opened = serial_unframe(blob)
-        if opened != bytes(frame):
+        if opened != _frame_bytes(frame):
             return _card(code="CARRIER-FRAMING", reason="rfcomm frame refused")
         return _card(ok=True, handed=True, chunks=1)
 
