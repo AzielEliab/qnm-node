@@ -393,3 +393,171 @@ def test_no_private_lumen_material() -> None:
     text = (ROOT / "qnsd" / "spine" / "lumen_ingress.py").read_text()
     for token in ("PRIVATE KEY", "signKeyPath", "BEGIN OPENSSH"):
         assert token not in text
+
+
+# --- forward paths (AuditBot P2 on e46b3381) -------------------------------
+
+
+def _tampered() -> dict:
+    env = envelope()
+    env["spine"]["body"]["payload_hash"] = "a" * 64
+    return env
+
+
+def _boot_qnsd(tmp_path: Path) -> QNSDNode:
+    node = QNSDNode(tmp_path)
+    node.boot(entropy=b"e", nonce=b"n")
+    return node
+
+
+def _boot_qnm(tmp_path: Path) -> Node:
+    node = Node(tmp_path)
+    node.boot(entropy=b"e", nonce=b"n")
+    return node
+
+
+FORWARD_REFUSALS = [
+    ("unsigned", False, "LUMEN-UNSIGNED"),
+    ("unsigned", True, "LUMEN-UNSIGNED"),
+    ("unpinned", False, "AZN-VAULT-LUMEN-KEY-UNPINNED"),
+    ("tampered", True, "LUMEN-TAMPERED"),
+    ("wrong_scope", True, "TOOL-OUT-OF-SCOPE"),
+]
+
+
+def _case(name: str, gated: bool) -> tuple[dict, dict | None]:
+    gate = dict(GATE) if gated else None
+    if name == "unsigned":
+        return _unsigned_envelope(), gate
+    if name == "tampered":
+        return _tampered(), gate
+    if name == "wrong_scope":
+        gate = dict(GATE, scope="read_only")
+        return envelope(), gate
+    return envelope(), gate
+
+
+@pytest.mark.parametrize("name,gated,code", FORWARD_REFUSALS)
+@pytest.mark.parametrize("as_text", [False, True])
+def test_qnsd_forward_refuses_unverified_lumen(tmp_path: Path, name: str, gated: bool, code: str, as_text: bool) -> None:
+    node = _boot_qnsd(tmp_path)
+    env, gate = _case(name, gated)
+    node.apg.lumen_gate = gate
+    payload: object = json.dumps(env) if as_text else env
+    with pytest.raises(QNSRefuse) as exc:
+        node.forward("peer", payload)
+    assert exc.value.code == code
+
+
+@pytest.mark.parametrize("as_text", [False, True])
+def test_qnsd_forward_valid_lumen_stops_at_check(tmp_path: Path, as_text: bool) -> None:
+    node = _boot_qnsd(tmp_path)
+    node.apg.lumen_gate = dict(GATE)
+    payload: object = json.dumps(envelope()) if as_text else envelope()
+    out = node.forward("peer", payload)
+    assert out["ok"] is True
+    assert out["lumen_ingress"] is True
+    assert out["forwarded"] is False
+    assert out["emitted"] is False
+    assert out["status"] == "NOT-READY"
+    assert out["live"] is False
+    # ordinary dict forwards still work afterwards
+    again = node.forward("peer", {"op": "note", "text": "clear"})
+    assert again.get("lumen_ingress") is not True
+
+
+def _post_forward(node: QNSDNode, payload: dict) -> tuple[int, dict]:
+    body = json.dumps({"dest": "peer", "payload": payload}).encode("utf-8")
+    return node.handle("POST", "/local/forward", body)
+
+
+@pytest.mark.parametrize("name,gated,code", FORWARD_REFUSALS)
+def test_http_local_forward_refuses_unverified_lumen(tmp_path: Path, name: str, gated: bool, code: str) -> None:
+    node = _boot_qnsd(tmp_path)
+    env, gate = _case(name, gated)
+    node.apg.lumen_gate = gate
+    status, out = _post_forward(node, env)
+    assert status != 200, out
+    assert out.get("ok") is not True
+    assert out.get("emitted") is not True
+    assert code in json.dumps(out)
+
+
+def test_http_local_forward_valid_lumen_not_emitted(tmp_path: Path) -> None:
+    node = _boot_qnsd(tmp_path)
+    node.apg.lumen_gate = dict(GATE)
+    status, out = _post_forward(node, envelope())
+    assert status == 200
+    assert out["lumen_ingress"] is True
+    assert out["emitted"] is False
+    assert out["forwarded"] is False
+    status, out = _post_forward(node, _unsigned_envelope())
+    assert status != 200
+
+
+def test_http_local_forward_plain_note_still_forwards(tmp_path: Path) -> None:
+    node = _boot_qnsd(tmp_path)
+    status, out = _post_forward(node, {"op": "note", "text": "clear"})
+    assert status == 200
+    assert out.get("lumen_ingress") is not True
+
+
+@pytest.mark.parametrize("name,gated,code", FORWARD_REFUSALS)
+def test_qnm_forward_refuses_unverified_lumen(tmp_path: Path, name: str, gated: bool, code: str) -> None:
+    node = _boot_qnm(tmp_path)
+    env, gate = _case(name, gated)
+    node.apg.lumen_gate = gate
+    with pytest.raises(QNMRefuse) as exc:
+        node.forward("peer", env)
+    assert exc.value.code == code
+
+
+def test_qnm_forward_valid_lumen_stops_at_check(tmp_path: Path) -> None:
+    node = _boot_qnm(tmp_path)
+    node.apg.lumen_gate = dict(GATE)
+    out = node.forward("peer", envelope())
+    assert out["lumen_ingress"] is True
+    assert out["forwarded"] is False
+
+
+# --- P3 polish -------------------------------------------------------------
+
+
+def test_unrelated_spine_key_is_not_lumen_envelope() -> None:
+    from qnsd.spine.lumen_ingress import is_lumen_envelope
+
+    assert is_lumen_envelope({"op": "note", "spine": 1}) is False
+    assert is_lumen_envelope({"op": "note", "spine": "x"}) is False
+    assert is_lumen_envelope({"op": "note", "egress": "lan"}) is False
+    assert is_lumen_envelope(envelope()) is True
+    assert is_lumen_envelope(_unsigned_envelope()) is True
+    apg = APG(GATE)
+    assert apg.admit(b'{"op":"note","spine":1}') == {"op": "note", "spine": 1}
+
+
+BAD_FLAGS = ["true", 1, "1", "yes", "false", 0]
+
+
+@pytest.mark.parametrize("flag", BAD_FLAGS)
+@pytest.mark.parametrize(
+    "key,code",
+    [
+        ("mirage_reversal", "AZN-VAULT-DOOR-REVERSAL"),
+        ("door_reversal", "AZN-VAULT-DOOR-REVERSAL"),
+        ("lumen_encryption", "AZN-VAULT-LUMEN-ENCRYPT-CLAIM"),
+        ("lumen_encrypted", "AZN-VAULT-LUMEN-ENCRYPT-CLAIM"),
+    ],
+)
+def test_non_boolean_flags_refused(flag: object, key: str, code: str) -> None:
+    env = envelope()
+    env[key] = flag
+    out = verify_lumen_ingress(env, **GATE)
+    assert out["ok"] is False
+    assert out["code"] == code
+
+
+def test_false_flags_still_accepted() -> None:
+    env = envelope()
+    env["door_reversal"] = False
+    env["lumen_encrypted"] = False
+    assert verify_lumen_ingress(env, **GATE)["ok"] is True

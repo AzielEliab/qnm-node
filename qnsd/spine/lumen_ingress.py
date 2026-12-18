@@ -121,11 +121,25 @@ def parse_lumen_input(raw: Any) -> tuple[Any, dict[str, Any] | None]:
     return snap["frame"], None
 
 
+def _flag_claimed(env: dict[str, Any], key: str) -> bool:
+    """A flag is claimed unless it is absent, ``None``, or boolean ``False``."""
+    if key not in env:
+        return False
+    value = env.get(key)
+    return not (value is None or value is False)
+
+
 def is_lumen_envelope(value: Any) -> bool:
     """True when a parsed object presents itself as Lumen egress."""
     if type(value) is not dict:
         return False
-    if "egress" in value or "spine" in value:
+    egress = value.get("egress")
+    if isinstance(egress, str) and "lumen" in egress.lower():
+        return True
+    spine = value.get("spine")
+    if type(spine) is dict and ("body" in spine or "frame" in spine or "sig" in spine or "signed" in spine):
+        return True
+    if "egress" in value and type(spine) is dict:
         return True
     direction = value.get("direction")
     return isinstance(direction, str) and direction in DIRECTIONS
@@ -145,7 +159,7 @@ def looks_like_lumen_ingress(raw: bytes | str) -> bool:
 
 def _frame_from_envelope(env: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str | None]:
     """Return ``(frame, refusal, direction)`` for a Lumen egress envelope."""
-    if env.get("door_reversal") is True or env.get("mirage_reversal") is True:
+    if _flag_claimed(env, "door_reversal") or _flag_claimed(env, "mirage_reversal"):
         return None, _refuse("AZN-VAULT-DOOR-REVERSAL", "Mirage door reversed"), None
     if env.get("mirage_edge") is not None:
         return None, _refuse("AZN-VAULT-DOOR-REVERSAL", "egress marked as a door reversal"), None
@@ -156,7 +170,7 @@ def _frame_from_envelope(env: dict[str, Any]) -> tuple[dict[str, Any] | None, di
         return None, _refuse("AZN-VAULT-DOOR-REVERSAL", "direction is not Lumen to AZnet"), None
     if "status" in env and env.get("status") != STATUS:
         return None, _refuse("AZN-VAULT-STATUS", "status is not NOT-READY"), None
-    if env.get("lumen_encryption") is True or env.get("lumen_encrypted") is True:
+    if _flag_claimed(env, "lumen_encryption") or _flag_claimed(env, "lumen_encrypted"):
         return None, _refuse("AZN-VAULT-LUMEN-ENCRYPT-CLAIM", "claim that Lumen encrypted the bytes"), None
     spine = env.get("spine")
     if type(spine) is not dict:

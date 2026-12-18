@@ -110,6 +110,15 @@ class Spiderweb:
             admitted = src.apg.admit(
                 json.dumps(payload, sort_keys=True, separators=(",", ":"))
             )
+        if src.apg.lumen_result is not None and src.apg.lumen_result.get("ok"):
+            # 2026-12-17: a verified Lumen frame stops at the check. It is not walked.
+            checked = dict(src.apg.lumen_result)
+            src.apg.lumen_result = None
+            checked["lumen_ingress"] = True
+            checked["forwarded"] = False
+            checked["emitted"] = False
+            return checked
+        src.apg.lumen_result = None
         self._refuse_physics(admitted)
         dest_k = str(dest).lower()
         src_k = str(src.install_root).lower()
