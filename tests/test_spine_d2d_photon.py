@@ -15,6 +15,7 @@ from qnsd.spine.d2d_photon import (
     PhotonDriver,
     animated_symbols,
     camera_status,
+    ook_samples,
     reassemble_symbols,
 )
 from qnsd.spine.handoff import QR_SYMBOL_MAX
@@ -115,3 +116,98 @@ def test_photon_send_stays_not_ready_when_flags_flip() -> None:
     with pytest.raises(CarrierError) as caught:
         other.plan_photon(b"frame", led=led)
     assert caught.value.code == "CARRIER-NOT-READY"
+
+
+def test_photon_refuses_bad_frames_modes_numbers_and_backend_errors() -> None:
+    from qnsd.spine.carrier import CARRIER_HELD
+
+    for value in (None, "str", {}, 1.5, 5, True, False, [1, 2], object()):
+        with pytest.raises(CarrierError) as caught:
+            ook_samples(value)  # type: ignore[arg-type]
+        assert caught.value.code == "CARRIER-BYTES"
+        with pytest.raises(CarrierError) as caught:
+            animated_symbols(value)  # type: ignore[arg-type]
+        assert caught.value.code == "CARRIER-BYTES"
+    for empty in (b"", bytearray()):
+        with pytest.raises(CarrierError) as caught:
+            ook_samples(empty)
+        assert caught.value.code == "CARRIER-MTU"
+        with pytest.raises(CarrierError) as caught:
+            animated_symbols(empty)
+        assert caught.value.code == "CARRIER-MTU"
+    over = b"x" * 65537
+    with pytest.raises(CarrierError) as caught:
+        ook_samples(over)
+    assert caught.value.code == "CARRIER-MTU"
+    with pytest.raises(CarrierError) as caught:
+        animated_symbols(over)
+    assert caught.value.code == "CARRIER-MTU"
+
+    carrier = open_carrier("d2d_photon", probe=lambda: True)
+    led = FakeLed()
+    for mode in ("flash", "wifi", "", [], {}, None, 1):
+        with pytest.raises(CarrierError) as caught:
+            carrier.plan_photon(b"frame", mode=mode, led=led)  # type: ignore[arg-type]
+        assert caught.value.code == "CARRIER-MODE"
+    assert led.samples == []
+    for symbol_rate in (True, False, 0, -1, 1.5, float("nan"), float("inf"), "1", 1_000_001):
+        with pytest.raises(CarrierError) as caught:
+            carrier.plan_photon(b"frame", led=led, symbol_rate=symbol_rate)  # type: ignore[arg-type]
+        assert caught.value.code == "PHOTON-PARAM"
+    for duty in (True, False, 0, 101, 1.5):
+        with pytest.raises(CarrierError) as caught:
+            carrier.plan_photon(b"frame", led=led, duty=duty)  # type: ignore[arg-type]
+        assert caught.value.code == "PHOTON-PARAM"
+    for brightness in (True, -1, 256, 1.5):
+        with pytest.raises(CarrierError) as caught:
+            carrier.plan_photon(b"frame", led=led, brightness=brightness)  # type: ignore[arg-type]
+        assert caught.value.code == "PHOTON-PARAM"
+    for chunk_size in (True, False, 74, 2954, 1.5):
+        with pytest.raises(CarrierError) as caught:
+            carrier.plan_photon(b"frame", mode="qr", led=led, chunk_size=chunk_size)  # type: ignore[arg-type]
+        assert caught.value.code == "PHOTON-PARAM"
+    assert led.samples == []
+    assert carrier.readiness() == NOT_READY
+    assert carrier.honesty()["live"] is False
+
+    class _BoomLed:
+        def play(self, _samples: list[int]) -> None:
+            raise OSError("lamp down")
+
+    class _BoomCamera:
+        def read_ook(self) -> list[int]:
+            raise AttributeError("sensor missing")
+
+        def read_symbols(self) -> list[bytes]:
+            raise OSError("sensor down")
+
+    with pytest.raises(CarrierError) as caught:
+        PhotonDriver(led=_BoomLed()).transmit_ook(b"frame")
+    assert caught.value.code == "CARRIER-OS"
+    assert isinstance(caught.value.__cause__, OSError)
+    with pytest.raises(CarrierError) as caught:
+        PhotonDriver(camera=_BoomCamera()).receive_ook()
+    assert caught.value.code == "CARRIER-OS"
+    assert isinstance(caught.value.__cause__, AttributeError)
+    with pytest.raises(CarrierError) as caught:
+        PhotonDriver(camera=_BoomCamera()).receive_qr()
+    assert caught.value.code == "CARRIER-OS"
+    assert isinstance(caught.value.__cause__, OSError)
+
+    held = open_carrier("xm_sdars")
+    held.held = False
+    held.enabled = True
+    held.transmit = True
+    with pytest.raises(CarrierError) as caught:
+        held.plan_photon(b"frame", led=led)
+    assert caught.value.code == CARRIER_HELD
+    relay = open_carrier("satellite_relay")
+    relay.held = False
+    relay.enabled = True
+    relay.transmit = True
+    with pytest.raises(CarrierError) as caught:
+        relay.plan_photon(b"frame", led=led)
+    assert caught.value.code == CARRIER_HELD
+    assert held.honesty()["held"] is True
+    assert relay.honesty()["live"] is False
+    assert relay.readiness() == NOT_READY

@@ -656,19 +656,32 @@ class Carrier:
         mode: str = "ook",
         led: Any = None,
         camera: Any = None,
+        symbol_rate: int | None = None,
+        duty: int | None = None,
+        brightness: int | None = None,
+        chunk_size: int | None = None,
     ) -> dict[str, Any]:
         """OOK or an animated symbol sequence. The row stays NOT-READY."""
         if self._row_held() and FLAGS["enforce_held"]:
             raise CarrierError(CARRIER_HELD, "paid path stays HELD", enabled=False, live=False, transmit=False)
         if self.id not in ("d2d_photon", "qr"):
             raise CarrierError(CARRIER_NOT_READY, f"{self.id} is NOT-READY")
-        from qnsd.spine.d2d_photon import PhotonDriver
+        from qnsd.spine.d2d_photon import MIN_CHUNK, PHOTON_MODES, SYMBOL_RATE_MAX, PhotonDriver, _require_int
+        from qnsd.spine.handoff import QR_SYMBOL_MAX
 
+        if not isinstance(mode, str) or mode not in PHOTON_MODES:
+            raise CarrierError("CARRIER-MODE", "photon mode refused")
+        _require_int(symbol_rate, low=1, high=SYMBOL_RATE_MAX, reason="symbol rate refused")
+        _require_int(duty, low=1, high=100, reason="duty refused")
+        _require_int(brightness, low=0, high=255, reason="brightness refused")
+        _require_int(chunk_size, low=MIN_CHUNK, high=QR_SYMBOL_MAX, reason="chunk size refused")
         driver = PhotonDriver(led=led, camera=camera)
         if mode == "qr":
             card = driver.transmit_qr(payload)
-        else:
+        elif mode == "ook":
             card = driver.transmit_ook(payload)
+        else:
+            raise CarrierError("CARRIER-MODE", "photon mode refused")
         card["readiness"] = NOT_READY
         card["live"] = False
         card["delivered"] = False

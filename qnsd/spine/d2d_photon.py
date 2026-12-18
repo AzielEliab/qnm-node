@@ -22,6 +22,28 @@ from qnsd.spine.handoff import QR_SYMBOL_MAX, chunk_frame, unpack_chunk
 
 OOK_MAGIC = b"AZNO"
 FRAME_MAX = 65536
+PHOTON_MODES = frozenset({"ook", "qr"})
+MIN_CHUNK = 75
+SYMBOL_RATE_MAX = 1_000_000
+
+
+def _frame_bytes(frame: Any) -> bytes:
+    """Refuse a non-byte value before ``bytes(n)`` can allocate ``n`` zeros."""
+    if not isinstance(frame, (bytes, bytearray)):
+        raise CarrierError("CARRIER-BYTES", "carrier moves bytes only")
+    raw = bytes(frame)
+    if not raw:
+        raise CarrierError("CARRIER-MTU", "empty frame refused")
+    if len(raw) > FRAME_MAX:
+        raise CarrierError("CARRIER-MTU", "frame exceeds 65536 bytes")
+    return raw
+
+
+def _require_int(value: Any, *, low: int, high: int, reason: str) -> None:
+    if value is None:
+        return
+    if isinstance(value, bool) or not isinstance(value, int) or value < low or value > high:
+        raise CarrierError("PHOTON-PARAM", reason)
 
 
 def _card(**extra: Any) -> dict[str, Any]:
@@ -61,9 +83,7 @@ def camera_status() -> dict[str, Any]:
 
 
 def ook_samples(frame: bytes) -> list[int]:
-    raw = bytes(frame)
-    if len(raw) > FRAME_MAX:
-        raise CarrierError("CARRIER-MTU", "frame exceeds 65536 bytes")
+    raw = _frame_bytes(frame)
     body = OOK_MAGIC + len(raw).to_bytes(4, "big") + raw + (zlib.crc32(raw) & 0xFFFFFFFF).to_bytes(4, "big")
     samples: list[int] = []
     for byte in body:
@@ -79,7 +99,9 @@ def ook_frame(samples: list[int]) -> bytes:
     for index in range(0, len(samples), 8):
         value = 0
         for bit in samples[index : index + 8]:
-            value = (value << 1) | (1 if bit else 0)
+            if isinstance(bit, bool) or not isinstance(bit, int) or bit not in (0, 1):
+                raise CarrierError("PHOTON-OOK", "ook sample refused")
+            value = (value << 1) | bit
         raw.append(value)
     data = bytes(raw)
     if not data.startswith(OOK_MAGIC) or len(data) < 12:
@@ -95,7 +117,7 @@ def ook_frame(samples: list[int]) -> bytes:
 
 
 def animated_symbols(frame: bytes) -> list[bytes]:
-    symbols = chunk_frame(bytes(frame), QR_SYMBOL_MAX)
+    symbols = chunk_frame(_frame_bytes(frame), QR_SYMBOL_MAX)
     if any(len(blob) > QR_SYMBOL_MAX for blob in symbols):
         raise CarrierError("CARRIER-MTU", "qr symbol oversize")
     return symbols
@@ -103,8 +125,12 @@ def animated_symbols(frame: bytes) -> list[bytes]:
 
 def reassemble_symbols(symbols: list[bytes]) -> dict[str, Any]:
     """Join a symbol sequence. A joined frame is not delivery."""
+    if not isinstance(symbols, (list, tuple)):
+        return _card(code="CARRIER-BYTES", reason="carrier moves bytes only")
     boxes: dict[bytes, dict[str, Any]] = {}
     for blob in symbols:
+        if not isinstance(blob, (bytes, bytearray)):
+            return _card(code="CARRIER-BYTES", reason="carrier moves bytes only")
         if len(blob) > QR_SYMBOL_MAX:
             return _card(code="CARRIER-MTU", reason="qr symbol oversize")
         try:
@@ -168,14 +194,21 @@ class PhotonDriver:
             return _card(code=exc.code, reason=exc.detail)
         if self.led is None:
             return _card(code="QNM-RADIO-ABSENT", reason="NOT-READY")
-        self.led.play(samples)
+        try:
+            self.led.play(samples)
+        except (OSError, AttributeError) as exc:
+            raise CarrierError("CARRIER-OS", "photon write refused") from exc
         return _card(ok=True, handed=True, samples=len(samples))
 
     def receive_ook(self) -> dict[str, Any]:
         if self.camera is None:
             return _card(code="QNM-RADIO-ABSENT", reason="NOT-READY")
         try:
-            frame = ook_frame(self.camera.read_ook())
+            samples = self.camera.read_ook()
+        except (OSError, AttributeError) as exc:
+            raise CarrierError("CARRIER-OS", "photon read refused") from exc
+        try:
+            frame = ook_frame(samples)
         except CarrierError as exc:
             return _card(code=exc.code, reason=exc.detail)
         return _card(ok=True, handed=True, frame=frame)
@@ -194,7 +227,11 @@ class PhotonDriver:
     def receive_qr(self) -> dict[str, Any]:
         if self.camera is None:
             return _card(code="QNM-RADIO-ABSENT", reason="NOT-READY")
-        card = reassemble_symbols(self.camera.read_symbols())
+        try:
+            symbols = self.camera.read_symbols()
+        except (OSError, AttributeError) as exc:
+            raise CarrierError("CARRIER-OS", "photon read refused") from exc
+        card = reassemble_symbols(symbols)
         card["readiness"] = NOT_READY
         card["delivered"] = False
         card["live"] = False
