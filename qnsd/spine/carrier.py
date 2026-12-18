@@ -626,9 +626,11 @@ class Carrier:
         """Band policy for this row. HELD rows stay refused. Readiness stays NOT-READY."""
         from qnsd.spine.d2d_rf import RF_MODES, RF_REGIONS, RfDriver
 
-        if mode not in RF_MODES:
+        if not isinstance(want_tx, bool):
+            raise CarrierError("RF-PARAM", "direction refused")
+        if not isinstance(mode, str) or mode not in RF_MODES:
             raise CarrierError("CARRIER-MODE", "rf mode refused")
-        if region not in RF_REGIONS:
+        if not isinstance(region, str) or region not in RF_REGIONS:
             raise CarrierError("CARRIER-MODE", "rf region refused")
         if duty is not None and (isinstance(duty, bool) or not isinstance(duty, int) or duty < 1 or duty > 100):
             raise CarrierError("RF-PARAM", "duty refused")

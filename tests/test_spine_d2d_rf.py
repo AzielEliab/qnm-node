@@ -222,3 +222,37 @@ def test_non_bytes_frequencies_modes_and_backend_errors_are_refused() -> None:
     assert refused["readiness"] == NOT_READY
     assert refused["live"] is False
     assert radio.tx == []
+
+
+def test_plan_rf_rejects_non_bool_direction_and_unhashable_names() -> None:
+    radio = MemoryRadio()
+    radio.rx.append((144_390_000, b"heard"))
+    carrier = open_carrier("d2d_rf", probe=lambda: True)
+    for direction in (1, 0, "tx", "False", None, [1], [], 1.0):
+        with pytest.raises(CarrierError) as caught:
+            carrier.plan_rf(b"frame", hz=915_000_000, want_tx=direction, backend=radio)  # type: ignore[arg-type]
+        assert caught.value.code == "RF-PARAM"
+    assert radio.tx == []
+    for mode in ([], {}, 1, None):
+        with pytest.raises(CarrierError) as caught:
+            carrier.plan_rf(b"frame", hz=915_000_000, backend=radio, mode=mode)  # type: ignore[arg-type]
+        assert caught.value.code == "CARRIER-MODE"
+    for region in ([], {}, 1, None):
+        with pytest.raises(CarrierError) as caught:
+            carrier.plan_rf(b"frame", hz=915_000_000, backend=radio, region=region)  # type: ignore[arg-type]
+        assert caught.value.code == "CARRIER-MODE"
+    assert radio.tx == []
+    heard = carrier.plan_rf(b"frame", hz=144_390_000, want_tx=False, backend=radio)
+    assert heard["ok"] is True
+    assert heard["frames"] == [b"heard"]
+    assert heard["readiness"] == NOT_READY
+    assert heard["live"] is False
+    assert heard["delivered"] is False
+    assert radio.tx == []
+    other = open_carrier("d2d_wifi", probe=lambda: True)
+    blocked = other.plan_rf(b"frame", hz=915_000_000, want_tx=True, backend=radio)
+    assert blocked["code"] == "RF-TX-REFUSED"
+    assert blocked["permitted"] is False
+    assert blocked["delivered"] is False
+    assert blocked["readiness"] == NOT_READY
+    assert radio.tx == []
