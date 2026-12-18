@@ -52,3 +52,7 @@ offline-verify/attest before LIVE.
 handoff: 74-byte chunks, systematic fountain repair, and a copy that
 stays until a hash-bound and signer-bound stored ack. New carrier rows
 stay NOT-READY. `xm_sdars` and `satellite_relay` stay HELD.
+
+2026-12-17: [LUMEN-INGRESS-1.0](./LUMEN-INGRESS-1.0.md) records the
+signed, scoped Lumen frame check at APG, chain, and local FragGate-shaped
+ingress. Status stays NOT-READY.

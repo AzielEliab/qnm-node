@@ -418,6 +418,17 @@ class Node:
 
         # AZPIPE: frag → sweep → fold → static → fold → entry
         card = self.pipe.admit(data)
+        if self.apg.lumen_result is not None and self.apg.lumen_result.get("ok"):
+            # 2026-12-17: a signed, scoped Lumen frame stops at the check.
+            # It does not become a photon and it does not walk.
+            checked = dict(self.apg.lumen_result)
+            self.apg.lumen_result = None
+            checked["admitted"] = True
+            checked["lumen_ingress"] = True
+            checked["via"] = via
+            checked["walk"] = False
+            return checked
+        self.apg.lumen_result = None
         if card.get("skip_receipt"):
             pass
         else:
@@ -545,6 +556,11 @@ class Node:
             admitted = self.admit(payload, via=via_in or via or "local")
             if admitted.get("probe"):
                 return admitted
+            if admitted.get("lumen_ingress") is True:
+                # 2026-12-17: a verified Lumen frame stops at the check. It is not forwarded.
+                admitted["forwarded"] = False
+                admitted["emitted"] = False
+                return admitted
             inner = admitted["photon"]["payload"]
             photon = photon_loads(admitted["photon"])
             photon.dst = dest or photon.dst
@@ -555,7 +571,20 @@ class Node:
                 photon.pair_id = pair_id
         else:
             raw = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-            self.apg.scan_raw(raw)
+            # 2026-12-17: the dict path runs the full APG admit, not only the
+            # raw sweep. A Lumen envelope is verified against the caller gate,
+            # and a verified Lumen frame stops at the check. It is not forwarded.
+            self.apg.lumen_result = None
+            self.apg.admit(raw)
+            if self.apg.lumen_result is not None and self.apg.lumen_result.get("ok"):
+                checked = dict(self.apg.lumen_result)
+                self.apg.lumen_result = None
+                checked["lumen_ingress"] = True
+                checked["forwarded"] = False
+                checked["emitted"] = False
+                checked["walk"] = False
+                return checked
+            self.apg.lumen_result = None
             photon = make_photon(
                 src=self.install_root or "",
                 dst=dest,

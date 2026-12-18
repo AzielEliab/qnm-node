@@ -15,9 +15,25 @@ from qnsd.boot import AUTHOR, SPEC, QNSRefuse
 class APG:
     """Refuse-first raw-byte sweep. Does not interpret poison."""
 
-    def __init__(self) -> None:
-        self._inner = QnmAPG()
+    def __init__(self, lumen_gate: dict[str, Any] | None = None) -> None:
+        self._inner = QnmAPG(lumen_gate)
         self.refused: list[dict[str, Any]] = self._inner.refused
+
+    @property
+    def lumen_gate(self) -> dict[str, Any] | None:
+        return self._inner.lumen_gate
+
+    @lumen_gate.setter
+    def lumen_gate(self, gate: dict[str, Any] | None) -> None:
+        self._inner.lumen_gate = dict(gate) if isinstance(gate, dict) else None
+
+    @property
+    def lumen_result(self) -> dict[str, Any] | None:
+        return self._inner.lumen_result
+
+    @lumen_result.setter
+    def lumen_result(self, value: dict[str, Any] | None) -> None:
+        self._inner.lumen_result = value
 
     def scan_raw(self, raw: bytes | str) -> None:
         try:

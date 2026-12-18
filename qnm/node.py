@@ -728,6 +728,15 @@ class Node:
     def ingress(self, raw: bytes | str) -> dict[str, Any]:
         self._require_not_scorched()
         payload = self.apg.admit(raw)
+        if self.apg.lumen_result is not None and self.apg.lumen_result.get("ok"):
+            # 2026-12-17: a signed, scoped Lumen frame stops at the check.
+            # It is not interpreted as a node op and it is not stored here.
+            checked = dict(self.apg.lumen_result)
+            self.apg.lumen_result = None
+            checked["admitted"] = True
+            checked["lumen_ingress"] = True
+            return checked
+        self.apg.lumen_result = None
         self.fabric.refuse_payload(payload)
         op = str(payload.get("op") or "note")
         if op == "tamper":
