@@ -389,6 +389,18 @@ class Fabric:
             body = raw
         walked.append("ingress")
         payload = node.apg.admit(body)
+        if node.apg.lumen_result is not None and node.apg.lumen_result.get("ok"):
+            # 2026-12-17: a verified Lumen frame stops at the check. It is not
+            # queued, receipted, walked, or emitted, and unsigned rider fields
+            # on the envelope are not acted on.
+            checked = dict(node.apg.lumen_result)
+            node.apg.lumen_result = None
+            checked["lumen_ingress"] = True
+            checked["forwarded"] = False
+            checked["emitted"] = False
+            checked["queued"] = False
+            return checked
+        node.apg.lumen_result = None
         walked.append("apg")
         self.refuse_payload(payload)
         walked.append("tip_dwell_claim_strangers")

@@ -156,6 +156,16 @@ class Spiderweb:
             raise QNMRefuse("AIH-NO-EDGES", f"no spiderweb edges in {current.state}")
         # APG on every hop — poison never rides.
         admitted = current.apg.admit(_canonical_frame(frame))
+        if current.apg.lumen_result is not None and current.apg.lumen_result.get("ok"):
+            # 2026-12-17: a verified Lumen frame stops at the check on every hop.
+            checked = dict(current.apg.lumen_result)
+            current.apg.lumen_result = None
+            checked["lumen_ingress"] = True
+            checked["forwarded"] = False
+            checked["emitted"] = False
+            checked["delivered"] = False
+            return checked
+        current.apg.lumen_result = None
         self._refuse_physics(admitted.get("payload") if isinstance(admitted.get("payload"), dict) else admitted)
         dest = str(frame["dest"]).lower()
         me = str(current.install_root or "").lower()

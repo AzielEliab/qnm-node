@@ -561,3 +561,146 @@ def test_false_flags_still_accepted() -> None:
     env["door_reversal"] = False
     env["lumen_encrypted"] = False
     assert verify_lumen_ingress(env, **GATE)["ok"] is True
+
+
+# --- fabric path (AZBot P2 on d51db3ac) -------------------------------------
+
+from qnsd.node import Node as _QNode  # noqa: E402
+
+
+def _fabric_counts(node: Node) -> tuple[int, int]:
+    fabric_receipts = [r for r in node.receipts() if r.get("kind") == "fabric"]
+    return len(node.outbox.list()), len(fabric_receipts)
+
+
+def _attached_qnsd(tmp_path: Path) -> _QNode:
+    q = _QNode(tmp_path / "qnsd")
+    q.boot(entropy=b"e", nonce=b"n")
+    return q
+
+
+RIDERS = [
+    {"forward": True, "payload": {"op": "note", "text": "unsigned rider"}},
+    {"photon": {"op": "note", "text": "unsigned rider"}},
+    {"op": "forward"},
+]
+
+
+def test_fabric_valid_lumen_stops_at_check(tmp_path: Path) -> None:
+    node = _boot_qnm(tmp_path)
+    node.apg.lumen_gate = dict(GATE)
+    before = _fabric_counts(node)
+    out = node.fabric.run(node, envelope())
+    assert out["ok"] is True
+    assert out["lumen_ingress"] is True
+    assert out["forwarded"] is False
+    assert out["emitted"] is False
+    assert out["status"] == "NOT-READY"
+    assert out["live"] is False
+    assert _fabric_counts(node) == before
+    assert before[0] == 0
+
+
+@pytest.mark.parametrize("rider", RIDERS)
+def test_fabric_valid_lumen_with_rider_stops_at_check(tmp_path: Path, rider: dict) -> None:
+    node = _boot_qnm(tmp_path)
+    node.apg.lumen_gate = dict(GATE)
+    q = _attached_qnsd(tmp_path)
+    before = _fabric_counts(node)
+    env = envelope()
+    env.update(rider)
+    out = node.fabric.run(node, env, qnsd=q)
+    assert out["lumen_ingress"] is True
+    assert out["forwarded"] is False
+    assert out["emitted"] is False
+    assert _fabric_counts(node) == before
+
+
+def test_fabric_bytes_valid_lumen_stops_at_check(tmp_path: Path) -> None:
+    node = _boot_qnm(tmp_path)
+    node.apg.lumen_gate = dict(GATE)
+    before = _fabric_counts(node)
+    out = node.fabric.run(node, raw(envelope()))
+    assert out["lumen_ingress"] is True
+    assert out["emitted"] is False
+    assert _fabric_counts(node) == before
+
+
+FABRIC_REFUSALS = FORWARD_REFUSALS + [("unpinned_rider", False, "AZN-VAULT-LUMEN-KEY-UNPINNED")]
+
+
+def _fabric_case(name: str, gated: bool) -> tuple[dict, dict | None]:
+    if name == "unpinned_rider":
+        env = envelope()
+        env.update(RIDERS[0])
+        return env, None
+    return _case(name, gated)
+
+
+@pytest.mark.parametrize("name,gated,code", FABRIC_REFUSALS)
+@pytest.mark.parametrize("attach", [False, True])
+def test_fabric_refuses_unverified_lumen(tmp_path: Path, name: str, gated: bool, code: str, attach: bool) -> None:
+    node = _boot_qnm(tmp_path)
+    env, gate = _fabric_case(name, gated)
+    node.apg.lumen_gate = gate
+    q = _attached_qnsd(tmp_path) if attach else None
+    before = _fabric_counts(node)
+    with pytest.raises(QNMRefuse) as exc:
+        node.fabric.run(node, env, qnsd=q)
+    assert exc.value.code == code
+    assert _fabric_counts(node) == before
+
+
+def test_http_local_fabric_valid_lumen_stops_at_check(tmp_path: Path) -> None:
+    node = _boot_qnm(tmp_path)
+    node.apg.lumen_gate = dict(GATE)
+    before = _fabric_counts(node)
+    status, out = node.handle("POST", "/local/fabric", raw(envelope()))
+    assert status == 200
+    assert out["lumen_ingress"] is True
+    assert out["forwarded"] is False
+    assert out["emitted"] is False
+    assert _fabric_counts(node) == before
+
+
+@pytest.mark.parametrize("name,gated,code", FABRIC_REFUSALS)
+def test_http_local_fabric_refuses_unverified_lumen(tmp_path: Path, name: str, gated: bool, code: str) -> None:
+    node = _boot_qnm(tmp_path)
+    env, gate = _fabric_case(name, gated)
+    node.apg.lumen_gate = gate
+    before = _fabric_counts(node)
+    status, out = node.handle("POST", "/local/fabric", raw(env))
+    assert status != 200, out
+    assert out.get("ok") is not True
+    assert code in json.dumps(out)
+    assert _fabric_counts(node) == before
+
+
+def test_fabric_plain_note_still_runs(tmp_path: Path) -> None:
+    node = _boot_qnm(tmp_path)
+    node.apg.lumen_gate = dict(GATE)
+    before = _fabric_counts(node)
+    out = node.fabric.run(node, {"op": "note", "text": "desk"})
+    assert out["ok"] is True
+    assert out.get("lumen_ingress") is not True
+    after = _fabric_counts(node)
+    assert after[0] == before[0] + 1
+    assert after[1] == before[1] + 1
+    status, out = node.handle("POST", "/local/fabric", b'{"op":"note","text":"desk"}')
+    assert status == 200
+    assert out.get("lumen_ingress") is not True
+    assert _fabric_counts(node)[0] == after[0] + 1
+    # an unrelated spine key is an ordinary note
+    out = node.fabric.run(node, {"op": "note", "spine": 1})
+    assert out.get("lumen_ingress") is not True
+
+
+def test_spine_without_frame_object_is_not_lumen_envelope() -> None:
+    from qnsd.spine.lumen_ingress import is_lumen_envelope
+
+    assert is_lumen_envelope({"spine": {"signed": "x"}}) is False
+    assert is_lumen_envelope({"spine": {"body": {}}}) is True
+    # an egress that names lumen is still checked and refused
+    assert is_lumen_envelope({"egress": "lumen-ish"}) is True
+    with pytest.raises(QNMRefuse):
+        APG(GATE).admit(b'{"egress":"lumen-ish"}')

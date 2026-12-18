@@ -131,13 +131,18 @@ def _flag_claimed(env: dict[str, Any], key: str) -> bool:
 
 def is_lumen_envelope(value: Any) -> bool:
     """True when a parsed object presents itself as Lumen egress."""
+    # 2026-12-17: a ``spine`` key counts only when it holds a frame object
+    # (``body`` or ``frame``). Detection stays broad on purpose: an object
+    # that names a Lumen egress is checked, and the check refuses it if it
+    # is not a valid signed frame.
+
     if type(value) is not dict:
         return False
     egress = value.get("egress")
     if isinstance(egress, str) and "lumen" in egress.lower():
         return True
     spine = value.get("spine")
-    if type(spine) is dict and ("body" in spine or "frame" in spine or "sig" in spine or "signed" in spine):
+    if type(spine) is dict and (type(spine.get("body")) is dict or type(spine.get("frame")) is dict):
         return True
     if "egress" in value and type(spine) is dict:
         return True
