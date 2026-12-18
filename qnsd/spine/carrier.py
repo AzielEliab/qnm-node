@@ -565,6 +565,24 @@ class Carrier:
         except OSError:
             self._peer_host = literal
 
+    def discover(self, tip_hash: str, *, group: str = "", sock: Any = None) -> dict[str, Any]:
+        """UDP multicast beacon beside LAN-TCP. This does not change readiness."""
+        if self.id != "d2d_lan":
+            raise CarrierError(CARRIER_NOT_READY, f"{self.id} is NOT-READY")
+        from qnsd.spine.d2d_lan import DISCOVERY_GROUP, announce
+
+        card = announce(
+            tip_hash,
+            bind_host=self.host or "127.0.0.1",
+            group=group or DISCOVERY_GROUP,
+            sock=sock,
+        )
+        card["readiness"] = NOT_READY
+        card["live"] = False
+        card["delivered"] = False
+        card["mock"] = False
+        return card
+
     def close(self) -> None:
         for sock in (self._sock, self._server):
             if sock is not None:
@@ -676,7 +694,15 @@ def _row(**kwargs: Any) -> dict[str, Any]:
 CATALOG: dict[str, dict[str, Any]] = {
     row["id"]: row
     for row in (
-        _row(id="d2d_lan", op="d2d_lan", mtu=65536, transmit=True, implemented=True, modes=("lan-tcp",), framing="length-prefix"),
+        _row(
+            id="d2d_lan",
+            op="d2d_lan",
+            mtu=65536,
+            transmit=True,
+            implemented=True,
+            modes=("lan-tcp", "udp-multicast"),
+            framing="length-prefix",
+        ),
         _row(id="d2d_wifi", op="d2d_wifi", transmit=True, modes=("infrastructure", "wifi-direct"), probe=probe_wifi),
         _row(id="wifi-direct", op="d2d_wifi", transmit=True, parent="d2d_wifi", modes=("wifi-direct",), probe=probe_wifi),
         _row(id="d2d_bluetooth", op="d2d_bluetooth", transmit=True, modes=("ble-gatt", "rfcomm"), probe=probe_bluetooth),
