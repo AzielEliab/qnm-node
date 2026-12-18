@@ -418,6 +418,17 @@ class Node:
 
         # AZPIPE: frag → sweep → fold → static → fold → entry
         card = self.pipe.admit(data)
+        if self.apg.lumen_result is not None and self.apg.lumen_result.get("ok"):
+            # 2026-12-17: a signed, scoped Lumen frame stops at the check.
+            # It does not become a photon and it does not walk.
+            checked = dict(self.apg.lumen_result)
+            self.apg.lumen_result = None
+            checked["admitted"] = True
+            checked["lumen_ingress"] = True
+            checked["via"] = via
+            checked["walk"] = False
+            return checked
+        self.apg.lumen_result = None
         if card.get("skip_receipt"):
             pass
         else:

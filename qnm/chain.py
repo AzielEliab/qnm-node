@@ -350,10 +350,36 @@ class Chain:
         finally:
             os.close(fd)
 
-    def append(self, kind: str, body: dict[str, Any] | None = None) -> Link:
-        if kind in ("lattice_online", "mesh_complete", "Lumen", "Mandible"):
+    def _lumen_record(
+        self, payload: dict[str, Any], lumen_gate: dict[str, Any] | None
+    ) -> tuple[str, dict[str, Any]]:
+        from qnsd.spine.lumen_ingress import CHAIN_RECORD_KIND, chain_record, check_with_gate
+
+        if not isinstance(lumen_gate, dict):
+            raise QNMRefuse("QNM-APG-POISON", "forbidden live symbol")
+        envelope = payload.get("envelope", payload)
+        result = check_with_gate(envelope, lumen_gate)
+        if not result.get("ok"):
+            raise QNMRefuse(str(result.get("code") or "LUMEN-REFUSED"), str(result.get("reason") or ""))
+        return CHAIN_RECORD_KIND, chain_record(result)
+
+    def append(
+        self,
+        kind: str,
+        body: dict[str, Any] | None = None,
+        *,
+        lumen_gate: dict[str, Any] | None = None,
+    ) -> Link:
+        if kind in ("lattice_online", "mesh_complete", "Mandible"):
             raise QNMRefuse("QNM-APG-POISON", "forbidden live symbol")
         payload = dict(body or {})
+        if kind in ("Lumen", "lumen"):
+            # 2026-12-17: the bare kind "Lumen" is still a forbidden live
+            # symbol unless the body is a signed, scoped Lumen frame that
+            # passes the vault-layer check against the caller gate in
+            # ``lumen_gate``. The stored record uses kind
+            # ``lumen_ingress`` and never the live symbol.
+            kind, payload = self._lumen_record(payload, lumen_gate)
         with self._exclusive():
             count, file_tip = self._file_tip()
             if count != len(self._links) or file_tip != self.tip:

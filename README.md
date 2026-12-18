@@ -330,3 +330,10 @@ and [docs/DESIGN-INDEX.md](docs/DESIGN-INDEX.md). AZHub / AZInterface
 remain separate software (AIH-WP-1.1). Suite Workers cite/proxy only.
 GET /v1/mesh never enables. No Node Gate in qnm-node (Node Gate =
 MirageGrid only).
+
+## 2026-12-17 addition: Lumen ingress
+
+A signed, scoped Lumen frame check now stands where the old `lumen`
+refusals were on the APG, the chain, and the local FragGate-shaped
+`lumen` / `lumen_hook` ops. See [docs/LUMEN-INGRESS-1.0.md](docs/LUMEN-INGRESS-1.0.md).
+Plain `lumen` text is still poison. Status stays NOT-READY.
