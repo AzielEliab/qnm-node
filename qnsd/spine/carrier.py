@@ -611,10 +611,31 @@ class Carrier:
         card["mock"] = False
         return card
 
-    def plan_rf(self, payload: bytes, *, hz: int, want_tx: bool = True, backend: Any = None) -> dict[str, Any]:
+    def plan_rf(
+        self,
+        payload: bytes,
+        *,
+        hz: int,
+        want_tx: bool = True,
+        backend: Any = None,
+        mode: str = "sdr",
+        region: str = "ism",
+        duty: int | None = None,
+        power_dbm: int | None = None,
+    ) -> dict[str, Any]:
         """Band policy for this row. HELD rows stay refused. Readiness stays NOT-READY."""
-        from qnsd.spine.d2d_rf import RfDriver
+        from qnsd.spine.d2d_rf import RF_MODES, RF_REGIONS, RfDriver
 
+        if mode not in RF_MODES:
+            raise CarrierError("CARRIER-MODE", "rf mode refused")
+        if region not in RF_REGIONS:
+            raise CarrierError("CARRIER-MODE", "rf region refused")
+        if duty is not None and (isinstance(duty, bool) or not isinstance(duty, int) or duty < 1 or duty > 100):
+            raise CarrierError("RF-PARAM", "duty refused")
+        if power_dbm is not None and (
+            isinstance(power_dbm, bool) or not isinstance(power_dbm, int) or power_dbm < 0 or power_dbm > 30
+        ):
+            raise CarrierError("RF-PARAM", "power refused")
         driver = RfDriver(backend)
         if want_tx:
             card = driver.send(self.id, hz, payload)

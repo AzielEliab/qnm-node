@@ -149,3 +149,76 @@ def test_d2d_rf_send_stays_not_ready() -> None:
     assert planned["delivered"] is False
     assert planned["live"] is False
     assert radio.tx == [(915_000_000, b"frame")]
+
+
+def test_non_bytes_frequencies_modes_and_backend_errors_are_refused() -> None:
+    radio = MemoryRadio()
+    driver = RfDriver(radio)
+    for value in (None, "str", {}, 1.5, 5, True, False, [1, 2], object()):
+        card = driver.send("d2d_rf", 915_000_000, value)  # type: ignore[arg-type]
+        assert card["code"] == "CARRIER-BYTES"
+        assert card["delivered"] is False
+        assert card["live"] is False
+        assert card["readiness"] == NOT_READY
+    assert radio.tx == []
+    for empty in (b"", bytearray()):
+        card = driver.send("d2d_rf", 915_000_000, empty)
+        assert card["code"] == "CARRIER-MTU"
+        assert card["delivered"] is False
+    over = driver.send("d2d_rf", 915_000_000, b"x" * 65537)
+    assert over["code"] == "CARRIER-MTU"
+    assert radio.tx == []
+    for hz in (True, False, 1.5, float("nan"), float("inf"), float("-inf"), "915", None, {}, -1, 300_000_000_001):
+        card = driver.send("d2d_rf", hz, b"frame")  # type: ignore[arg-type]
+        assert card["code"] == "RF-RX-REFUSED"
+        assert card["permitted"] is False
+        assert card["delivered"] is False
+    assert radio.tx == []
+    direction = decide("d2d_rf", 915_000_000, want_tx=1)  # type: ignore[arg-type]
+    assert direction["code"] == "RF-PARAM"
+    assert direction["delivered"] is False
+    carrier = open_carrier("d2d_rf", probe=lambda: True)
+    for mode in ("wifi", "cellular", "", "ham"):
+        with pytest.raises(CarrierError) as caught:
+            carrier.plan_rf(b"frame", hz=915_000_000, backend=radio, mode=mode)
+        assert caught.value.code == "CARRIER-MODE"
+    for region in ("ham", "eu-433", "", "part90"):
+        with pytest.raises(CarrierError) as caught:
+            carrier.plan_rf(b"frame", hz=915_000_000, backend=radio, region=region)
+        assert caught.value.code == "CARRIER-MODE"
+    for duty in (True, False, 0, 101, 1.5, "10"):
+        with pytest.raises(CarrierError) as caught:
+            carrier.plan_rf(b"frame", hz=915_000_000, backend=radio, duty=duty)  # type: ignore[arg-type]
+        assert caught.value.code == "RF-PARAM"
+    for power in (True, -1, 31, 1.5):
+        with pytest.raises(CarrierError) as caught:
+            carrier.plan_rf(b"frame", hz=915_000_000, backend=radio, power_dbm=power)  # type: ignore[arg-type]
+        assert caught.value.code == "RF-PARAM"
+    assert radio.tx == []
+
+    class _Boom:
+        def transmit(self, _hz: int, _payload: bytes) -> None:
+            raise OSError("rf down")
+
+        def capture(self, _hz: int) -> list[bytes]:
+            raise AttributeError("rf missing")
+
+    with pytest.raises(CarrierError) as caught:
+        RfDriver(_Boom()).send("d2d_rf", 915_000_000, b"frame")
+    assert caught.value.code == "CARRIER-OS"
+    assert isinstance(caught.value.__cause__, OSError)
+    with pytest.raises(CarrierError) as caught:
+        RfDriver(_Boom()).receive("d2d_rf", 144_390_000)
+    assert caught.value.code == "CARRIER-OS"
+    assert isinstance(caught.value.__cause__, AttributeError)
+    assert carrier.readiness() == NOT_READY
+    assert carrier.honesty()["live"] is False
+    held = open_carrier("satellite_relay")
+    held.held = False
+    held.enabled = True
+    held.transmit = True
+    refused = held.plan_rf(b"frame", hz=915_000_000, backend=radio)
+    assert refused["code"] == CARRIER_HELD
+    assert refused["readiness"] == NOT_READY
+    assert refused["live"] is False
+    assert radio.tx == []

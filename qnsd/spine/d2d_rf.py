@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from qnsd.spine.carrier import CARRIER_HELD, NOT_READY, RECEIVE_ONLY
+from qnsd.spine.carrier import CARRIER_HELD, NOT_READY, RECEIVE_ONLY, CarrierError
 from qnsd.spine.codec import AUTHOR
 
 # Inclusive Hertz windows. 433 MHz and 868 MHz are not in this list.
@@ -28,6 +28,22 @@ TX_WINDOWS = (
 HELD_ROWS = frozenset({"xm_sdars", "satellite_relay", "xm", "satellite"})
 RECEIVE_ONLY_ROWS = frozenset({"am", "fm", "sat_rx"})
 TX_ROWS = frozenset({"d2d_rf", "rf"})
+RF_MODES = frozenset({"sdr", "lora"})
+RF_REGIONS = frozenset({"ism"})
+FRAME_MAX = 65536
+HZ_MAX = 300_000_000_000
+
+
+def _frame_bytes(frame: Any) -> bytes:
+    """Refuse a non-byte value before ``bytes(n)`` can allocate ``n`` zeros."""
+    if not isinstance(frame, (bytes, bytearray)):
+        raise CarrierError("CARRIER-BYTES", "carrier moves bytes only")
+    raw = bytes(frame)
+    if not raw:
+        raise CarrierError("CARRIER-MTU", "empty frame refused")
+    if len(raw) > FRAME_MAX:
+        raise CarrierError("CARRIER-MTU", "frame exceeds 65536 bytes")
+    return raw
 
 
 def _card(**extra: Any) -> dict[str, Any]:
@@ -87,9 +103,11 @@ def sdr_status() -> dict[str, Any]:
 
 def decide(row: str, hz: int, *, want_tx: bool, **_ignored: Any) -> dict[str, Any]:
     """Ignore runtime flag flips. HELD rows do not send or receive."""
+    if not isinstance(want_tx, bool):
+        return _card(code="RF-PARAM", reason="direction refused")
     if row in HELD_ROWS:
         return _card(code=CARRIER_HELD, reason="paid path stays HELD", held=True)
-    if isinstance(hz, bool) or not isinstance(hz, int) or hz < 0:
+    if isinstance(hz, bool) or not isinstance(hz, int) or hz < 0 or hz > HZ_MAX:
         return _card(code="RF-RX-REFUSED", reason="frequency refused")
     if want_tx:
         if row in RECEIVE_ONLY_ROWS:
@@ -109,7 +127,8 @@ class MemoryRadio:
         self.rx: list[tuple[int, bytes]] = []
 
     def transmit(self, hz: int, payload: bytes) -> None:
-        self.tx.append((int(hz), bytes(payload)))
+        raw = _frame_bytes(payload)
+        self.tx.append((int(hz), raw))
 
     def capture(self, hz: int) -> list[bytes]:
         return [blob for freq, blob in self.rx if freq == hz]
@@ -120,12 +139,19 @@ class RfDriver:
         self.backend = backend
 
     def send(self, row: str, hz: int, payload: bytes, **flags: Any) -> dict[str, Any]:
+        try:
+            raw = _frame_bytes(payload)
+        except CarrierError as exc:
+            return _card(code=exc.code, reason=exc.detail)
         card = decide(row, hz, want_tx=True, **flags)
         if not card["ok"]:
             return card
         if self.backend is None:
             return _card(code="QNM-RADIO-ABSENT", reason="NOT-READY", permitted=True, window=card.get("window", ""))
-        self.backend.transmit(hz, payload)
+        try:
+            self.backend.transmit(hz, raw)
+        except (OSError, AttributeError, TypeError, ValueError, RuntimeError) as exc:
+            raise CarrierError("CARRIER-OS", "rf write refused") from exc
         return _card(ok=True, permitted=True, handed=True, window=card.get("window", ""))
 
     def receive(self, row: str, hz: int, **flags: Any) -> dict[str, Any]:
@@ -134,7 +160,10 @@ class RfDriver:
             return card
         if self.backend is None:
             return _card(code="QNM-RADIO-ABSENT", reason="NOT-READY", permitted=True)
-        frames = list(self.backend.capture(hz))
+        try:
+            frames = list(self.backend.capture(hz))
+        except (OSError, AttributeError, TypeError, ValueError, RuntimeError) as exc:
+            raise CarrierError("CARRIER-OS", "rf read refused") from exc
         return _card(ok=True, permitted=True, handed=True, frames=frames)
 
 
