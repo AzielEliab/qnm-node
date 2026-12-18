@@ -611,6 +611,44 @@ class Carrier:
         card["mock"] = False
         return card
 
+    def plan_rf(
+        self,
+        payload: bytes,
+        *,
+        hz: int,
+        want_tx: bool = True,
+        backend: Any = None,
+        mode: str = "sdr",
+        region: str = "ism",
+        duty: int | None = None,
+        power_dbm: int | None = None,
+    ) -> dict[str, Any]:
+        """Band policy for this row. HELD rows stay refused. Readiness stays NOT-READY."""
+        from qnsd.spine.d2d_rf import RF_MODES, RF_REGIONS, RfDriver
+
+        if not isinstance(want_tx, bool):
+            raise CarrierError("RF-PARAM", "direction refused")
+        if not isinstance(mode, str) or mode not in RF_MODES:
+            raise CarrierError("CARRIER-MODE", "rf mode refused")
+        if not isinstance(region, str) or region not in RF_REGIONS:
+            raise CarrierError("CARRIER-MODE", "rf region refused")
+        if duty is not None and (isinstance(duty, bool) or not isinstance(duty, int) or duty < 1 or duty > 100):
+            raise CarrierError("RF-PARAM", "duty refused")
+        if power_dbm is not None and (
+            isinstance(power_dbm, bool) or not isinstance(power_dbm, int) or power_dbm < 0 or power_dbm > 30
+        ):
+            raise CarrierError("RF-PARAM", "power refused")
+        driver = RfDriver(backend)
+        if want_tx:
+            card = driver.send(self.id, hz, payload)
+        else:
+            card = driver.receive(self.id, hz)
+        card["readiness"] = NOT_READY
+        card["live"] = False
+        card["delivered"] = False
+        card["mock"] = False
+        return card
+
     def close(self) -> None:
         for sock in (self._sock, self._server):
             if sock is not None:
@@ -735,7 +773,13 @@ CATALOG: dict[str, dict[str, Any]] = {
         _row(id="wifi-direct", op="d2d_wifi", transmit=True, parent="d2d_wifi", modes=("wifi-direct",), probe=probe_wifi),
         _row(id="d2d_bluetooth", op="d2d_bluetooth", transmit=True, modes=("ble-gatt", "rfcomm"), probe=probe_bluetooth),
         _row(id="ble", op="d2d_bluetooth", transmit=True, parent="d2d_bluetooth", modes=("ble-gatt", "rfcomm"), probe=probe_bluetooth),
-        _row(id="d2d_rf", op="d2d_rf", transmit=True, modes=("cellular", "modemmanager"), probe=probe_cellular),
+        _row(
+            id="d2d_rf",
+            op="d2d_rf",
+            transmit=True,
+            modes=("cellular", "modemmanager", "sdr", "lora"),
+            probe=probe_cellular,
+        ),
         _row(
             id="d2d_photon",
             op="d2d_photon",
