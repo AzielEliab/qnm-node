@@ -565,6 +565,90 @@ class Carrier:
         except OSError:
             self._peer_host = literal
 
+    def discover(self, tip_hash: str, *, group: str = "", sock: Any = None) -> dict[str, Any]:
+        """UDP multicast beacon beside LAN-TCP. This does not change readiness."""
+        if self.id != "d2d_lan":
+            raise CarrierError(CARRIER_NOT_READY, f"{self.id} is NOT-READY")
+        from qnsd.spine.d2d_lan import DISCOVERY_GROUP, announce
+
+        card = announce(
+            tip_hash,
+            bind_host=self.host or "127.0.0.1",
+            group=group or DISCOVERY_GROUP,
+            sock=sock,
+        )
+        card["readiness"] = NOT_READY
+        card["live"] = False
+        card["delivered"] = False
+        card["mock"] = False
+        return card
+
+    def plan_bluetooth(
+        self,
+        payload: bytes,
+        *,
+        exchanged_mtu: int | None = None,
+        backend: Any = None,
+        mode: str = "ble-gatt",
+    ) -> dict[str, Any]:
+        """Chunk for BLE or frame for RFCOMM. The row stays NOT-READY."""
+        if self._row_held() and FLAGS["enforce_held"]:
+            raise CarrierError(CARRIER_HELD, "paid path stays HELD", enabled=False, live=False, transmit=False)
+        if self.id not in ("d2d_bluetooth", "ble"):
+            raise CarrierError(CARRIER_NOT_READY, f"{self.id} is NOT-READY")
+        from qnsd.spine.d2d_bluetooth import BluetoothDriver
+
+        driver = BluetoothDriver(backend)
+        if mode == "rfcomm":
+            card = driver.transmit_rfcomm(payload)
+        elif mode == "ble-gatt":
+            card = driver.transmit_gatt(payload, exchanged_mtu=exchanged_mtu)
+        else:
+            raise CarrierError("CARRIER-MODE", "bluetooth mode refused")
+        card["readiness"] = NOT_READY
+        card["live"] = False
+        card["delivered"] = False
+        card["mock"] = False
+        return card
+
+    def plan_rf(
+        self,
+        payload: bytes,
+        *,
+        hz: int,
+        want_tx: bool = True,
+        backend: Any = None,
+        mode: str = "sdr",
+        region: str = "ism",
+        duty: int | None = None,
+        power_dbm: int | None = None,
+    ) -> dict[str, Any]:
+        """Band policy for this row. HELD rows stay refused. Readiness stays NOT-READY."""
+        from qnsd.spine.d2d_rf import RF_MODES, RF_REGIONS, RfDriver
+
+        if not isinstance(want_tx, bool):
+            raise CarrierError("RF-PARAM", "direction refused")
+        if not isinstance(mode, str) or mode not in RF_MODES:
+            raise CarrierError("CARRIER-MODE", "rf mode refused")
+        if not isinstance(region, str) or region not in RF_REGIONS:
+            raise CarrierError("CARRIER-MODE", "rf region refused")
+        if duty is not None and (isinstance(duty, bool) or not isinstance(duty, int) or duty < 1 or duty > 100):
+            raise CarrierError("RF-PARAM", "duty refused")
+        if power_dbm is not None and (
+            isinstance(power_dbm, bool) or not isinstance(power_dbm, int) or power_dbm < 0 or power_dbm > 30
+        ):
+            raise CarrierError("RF-PARAM", "power refused")
+        driver = RfDriver(backend)
+        if want_tx:
+            card = driver.send(self.id, hz, payload)
+        else:
+            card = driver.receive(self.id, hz)
+        card["readiness"] = NOT_READY
+        card["live"] = False
+        card["delivered"] = False
+        card["mock"] = False
+        return card
+
     def plan_photon(
         self,
         payload: bytes,
@@ -702,12 +786,26 @@ def _row(**kwargs: Any) -> dict[str, Any]:
 CATALOG: dict[str, dict[str, Any]] = {
     row["id"]: row
     for row in (
-        _row(id="d2d_lan", op="d2d_lan", mtu=65536, transmit=True, implemented=True, modes=("lan-tcp",), framing="length-prefix"),
+        _row(
+            id="d2d_lan",
+            op="d2d_lan",
+            mtu=65536,
+            transmit=True,
+            implemented=True,
+            modes=("lan-tcp", "udp-multicast"),
+            framing="length-prefix",
+        ),
         _row(id="d2d_wifi", op="d2d_wifi", transmit=True, modes=("infrastructure", "wifi-direct"), probe=probe_wifi),
         _row(id="wifi-direct", op="d2d_wifi", transmit=True, parent="d2d_wifi", modes=("wifi-direct",), probe=probe_wifi),
         _row(id="d2d_bluetooth", op="d2d_bluetooth", transmit=True, modes=("ble-gatt", "rfcomm"), probe=probe_bluetooth),
         _row(id="ble", op="d2d_bluetooth", transmit=True, parent="d2d_bluetooth", modes=("ble-gatt", "rfcomm"), probe=probe_bluetooth),
-        _row(id="d2d_rf", op="d2d_rf", transmit=True, modes=("cellular", "modemmanager"), probe=probe_cellular),
+        _row(
+            id="d2d_rf",
+            op="d2d_rf",
+            transmit=True,
+            modes=("cellular", "modemmanager", "sdr", "lora"),
+            probe=probe_cellular,
+        ),
         _row(
             id="d2d_photon",
             op="d2d_photon",

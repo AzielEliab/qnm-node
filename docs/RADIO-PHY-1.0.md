@@ -33,6 +33,25 @@ bindings are stdlib `subprocess` + sysfs.
 
 `GET /local/phy` and `GET /local/channels` expose the cards.
 
+## Addition 2026-12-17 — Bluetooth
+
+`d2d_bluetooth` can frame BLE GATT and RFCOMM. BlueZ is imported only
+inside the status call. A missing import is NOT-READY. A successful
+import is still NOT-READY. There is no two-host proof. The chunk header
+is 74 bytes, so an MTU exchange below 75 is refused, including the
+20-byte default. RFCOMM uses length, frame, then hash. `live` stays false.
+
+## Addition 2026-12-17 — RF
+
+`d2d_rf` may hand bytes to an injected SDR or LoRa backend only inside
+902–928 MHz (915 MHz LoRa, Part 15) and 2.400–2.4835 GHz. Transmit on
+any other frequency, including amateur bands, 433 MHz, and 868 MHz, is
+refused. No license is recorded here. Receive may tune other bands.
+`xm_sdars` and `satellite_relay` stay HELD and refuse send and receive
+even if `held`, `enabled`, or `transmit` are flipped. SoapySDR and
+gnuradio import only inside the status call. The row stays NOT-READY.
+`live` stays false.
+
 ## Addition 2026-12-17 — Photon
 
 `d2d_photon` can play OOK samples on an injected lamp and read them
